@@ -264,6 +264,27 @@ def generate_health(conn: sqlite3.Connection, daily_rollup: list[dict]) -> None:
                 (panel_id, name, v, unit, lo, hi, status),
             )
 
+        # The remaining PhenoAge inputs, so the Blood age card has a complete
+        # draw to score. A separate RNG keeps every other seeded value
+        # identical to earlier versions of this fixture.
+        prng = random.Random(SEED + 1000 + panel_idx)
+        pheno = [
+            ("Albumin",              "mg/dl", 3500, 5200, prng.uniform(4300, 4800)),
+            ("CRP (hs)",             "mg/l",  0,    5.0,  prng.uniform(0.4, 1.5)),
+            ("Lymphocytes",          "%",     16,   45,   prng.uniform(28, 38)),
+            ("MCV",                  "fl",    80,   96,   prng.uniform(84, 90)),
+            ("RDW",                  "%",     11.5, 14.5, prng.uniform(12.2, 13.2)),
+            ("Alkaline Phosphatase", "U/l",   40,   129,  prng.uniform(55, 85)),
+        ]
+        for name, unit, lo, hi, v in pheno:
+            v = round(v, 2)
+            status = "high" if hi is not None and v > hi else "low" if lo is not None and v < lo else "normal"
+            conn.execute(
+                "INSERT INTO blood_markers (panel_id, marker_name, value, unit, "
+                "ref_low, ref_high, status) VALUES (?,?,?,?,?,?,?)",
+                (panel_id, name, v, unit, lo, hi, status),
+            )
+
     # Supplement stack
     supplements = [
         ("Magnesium Glycinate", "magnesium", "Now Foods", 400, "mg", "capsule", 2),
