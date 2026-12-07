@@ -31,6 +31,7 @@ const tabs = [
   { id: 'workouts', label: 'Workouts' },
   { id: 'body-comp', label: 'Body Comp' },
   { id: 'bio-age', label: 'Bio Age' },
+  { id: 'hormone-sim', label: 'Hormone Sim' },
   { id: 'glucose', label: 'Glucose' },
   { id: 'blood', label: 'Blood Work' },
   { id: 'supplements', label: 'Supplements' },
@@ -2375,6 +2376,18 @@ function HealthContent() {
       {/* ───────── BLOOD WORK ───────── */}
       {activeTab === 'bio-age' && (
         <BioAgeTab />
+      )}
+
+      {activeTab === 'hormone-sim' && (
+        <GlassCard className="p-0 overflow-hidden">
+          {/* Self-contained page in public/hormone-sim; female/male via ?sex= */}
+          <iframe
+            src={apiUrl('/hormone-sim/index.html')}
+            title="Hormone & fat distribution simulator"
+            className="w-full border-0 rounded-xl"
+            style={{ height: 'min(1400px, calc(100vh - 160px))', minHeight: 760 }}
+          />
+        </GlassCard>
       )}
 
       {activeTab === 'glucose' && (
