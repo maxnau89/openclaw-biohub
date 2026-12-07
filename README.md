@@ -20,6 +20,22 @@ IsolationForest anomaly detection, linear-regression recommendations).
 
 > ⚠️ **Not medical advice.** See [DISCLAIMER.md](DISCLAIMER.md).
 
+## New in v0.7
+
+### Switch devices without losing your history
+
+Move from any wearable to any other (Oura to Garmin, WHOOP to Apple
+Watch, ...) and keep one continuous history. Charts mark every switch
+("WHOOP → Garmin"), and when the new device has no recovery score of its
+own, biohub Recovery v1 (HRV, resting HR and sleep against your own
+30-day baseline, same method on every device) fills the whole history.
+A Vendor / biohub toggle on the recovery card lets you compare. Try it
+with `python3 fixtures/seed.py --scenario device-switch`.
+
+![Recovery card after a WHOOP to Garmin switch](docs/screenshots/13-device-switch.png)
+
+Full walkthrough: [Switching devices](docs/guides/switching-devices.md).
+
 ## New in v0.6
 
 ### Biological age: wearable estimate + PhenoAge from your blood panels

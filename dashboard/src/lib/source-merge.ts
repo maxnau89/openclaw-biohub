@@ -1,5 +1,5 @@
-// Single-switch-date merge of daily_metrics rows from several sources.
-// Score fields come from exactly one source on each side of the switch date;
+// Segment-timeline merge of daily_metrics rows from several sources.
+// Score fields come from exactly one source (the date's primary) per day;
 // non-score fields (steps, ...) fill field-by-field across sources.
 
 export const SCORE_FIELDS: readonly string[] = [
@@ -12,88 +12,164 @@ export const FILL_FIELDS: readonly string[] = ['steps', 'calories_burned', 'acti
 
 export interface SourceSwitch { date: string; from: string; to: string }
 
+const LABELS: Record<string, string> = {
+  whoop: 'WHOOP', oura: 'Oura', openstrap: 'OpenStrap', garmin: 'Garmin',
+  fitbit: 'Fitbit', 'apple-health': 'Apple Health', libre: 'Libre',
+};
+
 export function sourceLabel(source: string): string {
-  if (source === 'whoop') return 'WHOOP';
-  if (source === 'openstrap') return 'OpenStrap';
-  return source;
+  return LABELS[source] ?? source;
 }
 
 export function switchLabel(sw: SourceSwitch): string {
   return `${sourceLabel(sw.from)} → ${sourceLabel(sw.to)}`;
 }
 
-export function sourceRank(source: string): number {
-  if (source === 'whoop') return 0;
-  if (source === 'openstrap') return 1;
-  return 2;
+const DEFAULT_ORDER: readonly string[] = [
+  'whoop', 'oura', 'openstrap', 'garmin', 'fitbit', 'apple-health', 'libre',
+];
+
+export function parsePriority(raw: string | undefined): string[] {
+  return (raw ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 }
 
-function compareSources(a: string, b: string): number {
-  return sourceRank(a) - sourceRank(b) || (a < b ? -1 : a > b ? 1 : 0);
+// Server-side env override; client components fall back to the default rank.
+function envPriority(): string[] {
+  return typeof process !== 'undefined' ? parsePriority(process.env?.BIOHUB_SOURCE_PRIORITY) : [];
 }
 
-function nextDay(date: string): string {
-  const d = new Date(date + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+export function sourceRank(source: string, priority: string[] = envPriority()): number {
+  const listed = priority.indexOf(source);
+  if (listed >= 0) return listed;
+  const def = DEFAULT_ORDER.indexOf(source);
+  return priority.length + (def >= 0 ? def : DEFAULT_ORDER.length);
 }
 
-// A switch is only declared once the best-ranked source has been silent for
-// this many days while another source kept scoring (sync lag is not a switch).
+function compareSources(a: string, b: string, priority: string[]): number {
+  return sourceRank(a, priority) - sourceRank(b, priority) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+// Gaps up to this many days inside a source's data are bridged, and a source
+// whose data ends within this many days of the newest date is still active
+// (sync lag / charging gaps are not a switch).
 export const SWITCH_MIN_SILENT_DAYS = 3;
 
 function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86_400_000);
 }
 
-function lastDates(scored: { source: string; date: string }[]): Map<string, string> {
-  const last = new Map<string, string>();
-  for (const r of scored) if (r.date > (last.get(r.source) ?? '')) last.set(r.source, r.date);
-  return last;
+type CoreRow = { source: string; date: string; recovery_score: number | null; hrv_ms?: number | null };
+
+interface Interval { from: string; to: string }
+
+function buildIntervals(rows: CoreRow[]): Map<string, Interval[]> {
+  const newest = rows.reduce((m, r) => (r.date > m ? r.date : m), '');
+  const datesBySource = new Map<string, string[]>();
+  for (const r of rows) {
+    if (r.hrv_ms == null && r.recovery_score == null) continue;
+    const list = datesBySource.get(r.source);
+    if (list) list.push(r.date); else datesBySource.set(r.source, [r.date]);
+  }
+  const out = new Map<string, Interval[]>();
+  for (const [source, dates] of datesBySource) {
+    const sorted = Array.from(new Set(dates)).sort();
+    const intervals: Interval[] = [];
+    for (const d of sorted) {
+      const last = intervals[intervals.length - 1];
+      if (last && daysBetween(last.to, d) <= SWITCH_MIN_SILENT_DAYS) last.to = d;
+      else intervals.push({ from: d, to: d });
+    }
+    const tail = intervals[intervals.length - 1];
+    if (daysBetween(tail.to, newest) < SWITCH_MIN_SILENT_DAYS) tail.to = newest;
+    out.set(source, intervals);
+  }
+  return out;
 }
 
-export function findSwitch(
-  rows: { source: string; date: string; recovery_score: number | null }[],
-): SourceSwitch | null {
-  const scored = rows.filter(r => r.recovery_score != null);
-  const sources = Array.from(new Set(scored.map(r => r.source))).sort(compareSources);
-  if (sources.length === 0) return null;
-  const from = sources[0];
-  const last = lastDates(scored);
-  const lastFrom = last.get(from)!;
-  const to = sources
-    .filter(s => s !== from && daysBetween(lastFrom, last.get(s)!) >= SWITCH_MIN_SILENT_DAYS)[0];
-  if (!to) return null;
-  return { date: nextDay(lastFrom), from, to };
+// A segment of primary B that sits between two segments of the SAME primary A
+// (A -> B -> A) and spans fewer than this many days is absorbed into A: those
+// dates keep A as primary (A's scores if it has a row, else null) and neither
+// switch is emitted. Maintainer to confirm.
+export const EXCURSION_MAX_DAYS = 7;
+
+interface Run { source: string; dates: string[] }
+
+function toRuns(primary: [string, string][]): Run[] {
+  const runs: Run[] = [];
+  for (const [date, source] of primary) {
+    const last = runs[runs.length - 1];
+    if (last && last.source === source) last.dates.push(date);
+    else runs.push({ source, dates: [date] });
+  }
+  return runs;
+}
+
+function absorbExcursions(runs: Run[]): Run[] {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 1; i + 1 < runs.length; i++) {
+      const prev = runs[i - 1], cur = runs[i], next = runs[i + 1];
+      if (prev.source !== next.source) continue;
+      if (daysBetween(cur.dates[0], next.dates[0]) >= EXCURSION_MAX_DAYS) continue;
+      prev.dates.push(...cur.dates, ...next.dates);
+      runs.splice(i, 2);
+      changed = true;
+      break;
+    }
+  }
+  return runs;
+}
+
+// date -> primary source. Dates before any source's first coverage are absent.
+export function primaryByDate(rows: CoreRow[], priority: string[] = envPriority()): Map<string, string> {
+  const intervals = buildIntervals(rows);
+  const ranked = Array.from(intervals.keys()).sort((a, b) => compareSources(a, b, priority));
+  const dates = Array.from(new Set(rows.map(r => r.date))).sort();
+  const raw: [string, string][] = [];
+  let prev: string | null = null;
+  for (const d of dates) {
+    const covering = ranked.find(s => intervals.get(s)!.some(i => i.from <= d && d <= i.to));
+    const primary: string | null = covering ?? prev;
+    if (primary) { raw.push([d, primary]); prev = primary; }
+  }
+  const out = new Map<string, string>();
+  for (const run of absorbExcursions(toRuns(raw))) {
+    for (const d of run.dates) out.set(d, run.source);
+  }
+  return out;
+}
+
+// Switches from a precomputed primaryByDate map (ascending).
+export function switchesFromPrimary(primary: Map<string, string>): SourceSwitch[] {
+  const switches: SourceSwitch[] = [];
+  let prev: string | null = null;
+  for (const [date, source] of Array.from(primary).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    if (prev && source !== prev) switches.push({ date, from: prev, to: source });
+    prev = source;
+  }
+  return switches;
+}
+
+export function findSwitches(rows: CoreRow[], priority: string[] = envPriority()): SourceSwitch[] {
+  return switchesFromPrimary(primaryByDate(rows, priority));
 }
 
 export function mergeDaily<T extends { source: string; date: string }>(
   rows: T[],
-  sw: SourceSwitch | null,
+  priority: string[] = envPriority(),
+  primaryMap?: Map<string, string>,
 ): (T & { primary_source: string })[] {
   const byDate = new Map<string, T[]>();
   for (const r of rows) {
     const list = byDate.get(r.date);
     if (list) list.push(r); else byDate.set(r.date, [r]);
   }
-  // No switch: scores come from the best-ranked source with any scored
-  // recovery anywhere; only if none has one, fall back per date.
-  const isScored = (r: T) => (r as Record<string, unknown>).recovery_score != null;
-  const scoredRows = rows.filter(isScored);
-  const scoredSources = Array.from(new Set(scoredRows.map(r => r.source))).sort(compareSources);
-  const globalScoring = scoredSources[0] ?? null;
-  // Before the primary source's first scored day, history belongs to
-  // whichever source scored then (e.g. Oura years before WHOOP).
-  const primary = sw ? sw.from : globalScoring;
-  const firstPrimary = primary
-    ? scoredRows.filter(r => r.source === primary).reduce((m, r) => (m === '' || r.date < m ? r.date : m), '')
-    : '';
+  const primary = primaryMap ?? primaryByDate(rows as unknown as CoreRow[], priority);
   const out: (T & { primary_source: string })[] = [];
   for (const [date, list] of byDate) {
-    const ranked = [...list].sort((a, b) => compareSources(a.source, b.source));
-    const scoring = date < firstPrimary
-      ? (ranked.find(isScored) ?? ranked[0]).source
-      : sw ? (date < sw.date ? sw.from : sw.to) : (globalScoring ?? ranked[0].source);
+    const ranked = [...list].sort((a, b) => compareSources(a.source, b.source, priority));
+    const scoring = primary.get(date) ?? ranked[0].source;
     const scoringRow = ranked.find(r => r.source === scoring);
     const merged: Record<string, unknown> = { ...(scoringRow ?? ranked[0]) };
     for (const f of SCORE_FIELDS) merged[f] = scoringRow ? (scoringRow as Record<string, unknown>)[f] ?? null : null;
@@ -128,14 +204,15 @@ type StatRow = {
   sleep_performance: number | null; sleep_hours: number | null; day_strain: number | null;
 };
 
-// Averages cover only the current source (from the switch on); the date
+// Averages cover only the current segment (from the last switch on); the date
 // range covers every merged day.
 export function summarizeDaily(
   daily: StatRow[],
-  sw: SourceSwitch | null,
+  switches: SourceSwitch[],
   recoveryFallback: { recovery_score: number | null }[] = [],
 ): DailyStats {
-  const source = sw ? daily.filter(d => d.date >= sw.date) : daily;
+  const last = switches[switches.length - 1];
+  const source = last ? daily.filter(d => d.date >= last.date) : daily;
   const avg = (vals: number[], digits = 0) => {
     if (!vals.length) return null;
     const f = 10 ** digits;
@@ -213,4 +290,10 @@ export function applyWhoopRawEnrichment(
       d.day_strain = c.strain;
     }
   }
+}
+
+// Chart marker labels: anchor to the left of the line when the marker sits in
+// the right 20 % of the chart (otherwise the label clips at the right edge).
+export function markerLabelOnLeft(index: number, count: number): boolean {
+  return count > 1 && index / (count - 1) > 0.8;
 }

@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import { WHOOP_DB, HEALTH_DB as MC_DB, OPENSTRAP_DB } from '@/lib/paths';
-import { recoveryFromDaily, workoutsFromOpenStrap, sleepFromOpenStrap, type OsWorkout, type OsSleepSeg, type OsDailyResp } from '@/lib/openstrap-fallback';
-import { findSwitch, mergeDaily, applyWhoopRawEnrichment, summarizeDaily, type SourceSwitch } from '@/lib/source-merge';
+import { combineRecovery, workoutsFromOpenStrap, sleepFromOpenStrap, type OsWorkout, type OsSleepSeg, type OsDailyResp } from '@/lib/openstrap-fallback';
+import { primaryByDate, switchesFromPrimary, mergeDaily, applyWhoopRawEnrichment, summarizeDaily, type SourceSwitch } from '@/lib/source-merge';
+import { biohubRecoveryBySource, BIOHUB_RECOVERY_VERSION } from '@/lib/biohub-score';
+import { attachBiohubRecovery, pickRecoveryMode, shownRecovery, type RecoveryMode } from '@/lib/recovery-mode';
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -75,6 +77,8 @@ export interface DailyRow {
   date: string;
   primary_source?: string;
   recovery_score: number | null;
+  vendor_recovery: number | null;
+  biohub_recovery: number | null;
   hrv_ms: number | null;
   resting_hr: number | null;
   spo2: number | null;
@@ -184,7 +188,9 @@ export interface WhoopData {
   workouts: WorkoutRow[];
   cycles: CycleRow[];
   daily: DailyRow[];
-  sourceSwitch: SourceSwitch | null;
+  sourceSwitches: SourceSwitch[];
+  recoveryMode: RecoveryMode;
+  biohubRecoveryVersion: string;
   bloodPanels: BloodPanel[];
   stats: {
     avgRecovery: number | null;
@@ -211,7 +217,7 @@ function openDb(path: string, readonly = true): Database.Database | null {
 
 export function getWhoopData(): WhoopData {
   const empty: WhoopData = {
-    profile: null, recovery: [], sleep: [], workouts: [], cycles: [], daily: [], sourceSwitch: null, bloodPanels: [],
+    profile: null, recovery: [], sleep: [], workouts: [], cycles: [], daily: [], sourceSwitches: [], recoveryMode: 'vendor', biohubRecoveryVersion: BIOHUB_RECOVERY_VERSION, bloodPanels: [],
     stats: { avgRecovery: null, avgHRV: null, avgRestingHR: null, avgSleepPerformance: null, avgSleepHours: null, avgDayStrain: null, totalWorkouts: 0, totalDays: 0, dateRange: null },
   };
 
@@ -294,7 +300,9 @@ export function getWhoopData(): WhoopData {
 
   // ─── Mission Control DB (daily aggregates, blood panels) ───
   let daily: DailyRow[] = [];
-  let sourceSwitch: SourceSwitch | null = null;
+  let sourceSwitches: SourceSwitch[] = [];
+  let recoveryMode: RecoveryMode = 'vendor';
+  let primary = new Map<string, string>();
   let bloodPanels: BloodPanel[] = [];
   const mcDb = openDb(MC_DB);
 
@@ -304,11 +312,15 @@ export function getWhoopData(): WhoopData {
 
       if (tables.includes('daily_metrics')) {
         // daily_metrics is source-agnostic and can hold several rows per date.
-        // Scores come from one source per side of a single switch date (see
-        // source-merge.ts); steps/calories/active minutes fill across sources.
+        // Scores come from one source per date (see source-merge.ts);
+        // steps/calories/active minutes fill across sources.
         const rows = mcDb.prepare('SELECT * FROM daily_metrics').all() as (DailyRow & { source: string })[];
-        sourceSwitch = findSwitch(rows);
-        daily = mergeDaily(rows, sourceSwitch) as DailyRow[];
+        primary = primaryByDate(rows);
+        sourceSwitches = switchesFromPrimary(primary);
+        recoveryMode = pickRecoveryMode(rows, primary);
+        const scores = biohubRecoveryBySource(rows);
+        const merged = mergeDaily(rows, undefined, primary).map(d => ({ ...d, vendor_recovery: d.recovery_score }));
+        daily = attachBiohubRecovery(merged, scores) as DailyRow[];
       }
 
       if (tables.includes('blood_panels')) {
@@ -342,18 +354,22 @@ export function getWhoopData(): WhoopData {
       console.error('[whoop] Error reading OpenStrap sleep:', e);
     }
   }
-  if (sourceSwitch) {
-    recovery = [...recoveryFromDaily(daily, sourceSwitch), ...recovery];
-    if (osDb) {
-      try {
-        const osRows = osDb.prepare(
-          `SELECT start_ts, end_ts, type, strain, calories, max_hr, zone_min_json
-           FROM os_workouts WHERE local_date >= ? ORDER BY start_ts DESC`
-        ).all(sourceSwitch.date) as OsWorkout[];
-        workouts = [...workoutsFromOpenStrap(osRows), ...workouts];
-      } catch (e) {
-        console.error('[whoop] Error reading OpenStrap workouts:', e);
-      }
+  // Vendor mode: WHOOP raw recovery only covers WHOOP-primary dates (date =
+  // created_at's UTC date, like the sleep/cycle maps); other dates come from the
+  // daily timeline. Biohub mode: the whole array comes from the daily timeline
+  // so it never mixes WHOOP's scale with the biohub one. Sorted newest first.
+  recovery = combineRecovery(daily, recovery, recoveryMode);
+  const osDates = new Set(daily.filter(d => d.primary_source === 'openstrap').map(d => d.date));
+  if (osDb && osDates.size) {
+    try {
+      const minOs = Array.from(osDates).sort()[0];
+      const osRows = (osDb.prepare(
+        `SELECT local_date, start_ts, end_ts, type, strain, calories, max_hr, zone_min_json
+         FROM os_workouts WHERE local_date >= ? ORDER BY start_ts DESC`
+      ).all(minOs) as (OsWorkout & { local_date: string })[]).filter(w => osDates.has(w.local_date));
+      workouts = [...workoutsFromOpenStrap(osRows), ...workouts];
+    } catch (e) {
+      console.error('[whoop] Error reading OpenStrap workouts:', e);
     }
   }
   if (osDb) { try { osDb.close(); } catch {} }
@@ -361,7 +377,11 @@ export function getWhoopData(): WhoopData {
   // ─── Compute stats from daily data (larger dataset) ───
   // Averages: current source only; dateRange: all merged days.
   const { avgRecovery, avgHRV, avgRestingHR, avgSleepPerformance, avgSleepHours, avgDayStrain, dateRange } =
-    summarizeDaily(daily, sourceSwitch, recovery);
+    summarizeDaily(
+      daily.map(d => ({ ...d, recovery_score: shownRecovery({ recovery_score: d.recovery_score, biohub_recovery: d.biohub_recovery }, recoveryMode) })),
+      sourceSwitches,
+      recoveryMode === 'biohub' ? [] : recovery,
+    );
 
   return {
     profile,
@@ -370,7 +390,9 @@ export function getWhoopData(): WhoopData {
     workouts,
     cycles,
     daily,
-    sourceSwitch,
+    sourceSwitches,
+    recoveryMode,
+    biohubRecoveryVersion: BIOHUB_RECOVERY_VERSION,
     bloodPanels,
     stats: {
       avgRecovery,

@@ -21,6 +21,9 @@ Run:
     OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py
     OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py --source oura
     OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py --source all
+    OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py --scenario device-switch
+        (WHOOP 120 days ending 55 days ago + Garmin 60 days ending today,
+         no recovery score; exclusive with --source)
 
 Idempotent: drops and recreates the DBs on each run.
 """
@@ -75,8 +78,10 @@ def _walk(start_value: float, drift: float, noise: float, length: int,
     return out
 
 
-def generate_whoop(conn: sqlite3.Connection, end_offset_days: int = 0) -> list[dict]:
-    """``end_offset_days`` shifts the history so it ends that many days before today."""
+def generate_whoop(conn: sqlite3.Connection, end_offset_days: int = 0,
+                   days: int = DAYS) -> list[dict]:
+    """``end_offset_days`` shifts the history so it ends that many days before today.
+    ``days`` is the history length (default ``DAYS``)."""
     rng = random.Random(SEED)
     # User profile + body measurements
     conn.execute(
@@ -91,12 +96,12 @@ def generate_whoop(conn: sqlite3.Connection, end_offset_days: int = 0) -> list[d
     )
 
     # Generate correlated baseline series
-    hrv_series = _walk(58, 0.0, 4.0, DAYS, 30, 90)
+    hrv_series = _walk(58, 0.0, 4.0, days, 30, 90)
     rhr_series = [max(50, min(80, 65 - 0.2 * (h - 58) + rng.gauss(0, 2))) for h in hrv_series]
-    spo2_series = [max(93, min(100, 97 + rng.gauss(0, 0.6))) for _ in range(DAYS)]
-    skin_temp = [rng.gauss(34.5, 0.3) for _ in range(DAYS)]
-    strain_series = _walk(11, 0.0, 2.5, DAYS, 4, 19)
-    sleep_hours_series = _walk(7.2, 0.0, 0.6, DAYS, 4.5, 9.5)
+    spo2_series = [max(93, min(100, 97 + rng.gauss(0, 0.6))) for _ in range(days)]
+    skin_temp = [rng.gauss(34.5, 0.3) for _ in range(days)]
+    strain_series = _walk(11, 0.0, 2.5, days, 4, 19)
+    sleep_hours_series = _walk(7.2, 0.0, 0.6, days, 4.5, 9.5)
 
     # Inject a 5-day anomaly window (day 60..64): HRV crash + low recovery
     for i in range(60, 65):
@@ -105,17 +110,17 @@ def generate_whoop(conn: sqlite3.Connection, end_offset_days: int = 0) -> list[d
 
     # Yesterday's strain bleeds into today's recovery (centered ~60% on baseline)
     recovery: list[float] = []
-    for i in range(DAYS):
+    for i in range(days):
         base = 60 + 0.5 * (hrv_series[i] - 58) + 4.0 * (sleep_hours_series[i] - 7)
         prev_strain = strain_series[i - 1] if i > 0 else strain_series[i]
         adj = base - 1.2 * (prev_strain - 11)
         recovery.append(max(5, min(99, adj + rng.gauss(0, 5))))
 
     start = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=8, minute=0, second=0, microsecond=0) \
-        - timedelta(days=DAYS - 1 + end_offset_days)
+        - timedelta(days=days - 1 + end_offset_days)
 
     daily_rollup: list[dict] = []
-    for i in range(DAYS):
+    for i in range(days):
         dt = start + timedelta(days=i)
         cycle_id = 1000 + i
 
@@ -585,14 +590,51 @@ def generate_openstrap(data_dir: Path, hconn: sqlite3.Connection,
     return adapter.rollup_to_health_db()
 
 
+DEVICE_SWITCH_WHOOP_DAYS = 120
+DEVICE_SWITCH_WHOOP_END_OFFSET = 55
+DEVICE_SWITCH_GARMIN_DAYS = 60
+
+
+def generate_garmin_device_switch(hconn: sqlite3.Connection,
+                                  whoop_rollup: list[dict]) -> int:
+    """Garmin rows (no recovery score / strain) ending today. HRV ~8 ms lower
+    and RHR ~2 bpm higher than the WHOOP fixture's level. Deterministic."""
+    rng = random.Random(SEED + 53)
+    hrv_base = sum(r["hrv_ms"] for r in whoop_rollup) / len(whoop_rollup) - 8
+    rhr_base = sum(r["resting_hr"] for r in whoop_rollup) / len(whoop_rollup) + 2
+    today = datetime.now(timezone.utc).date()
+    for i in range(DEVICE_SWITCH_GARMIN_DAYS):
+        d = today - timedelta(days=DEVICE_SWITCH_GARMIN_DAYS - 1 - i)
+        hrv = max(20.0, rng.gauss(hrv_base, 4.0))
+        rhr = int(round(max(45, min(85, rng.gauss(rhr_base, 2.0)))))
+        sleep = max(4.5, min(9.5, rng.gauss(7.1, 0.6)))
+        deep = round(sleep * rng.uniform(0.13, 0.20), 2)
+        rem = round(sleep * rng.uniform(0.18, 0.25), 2)
+        light = round(sleep - deep - rem, 2)
+        hconn.execute(
+            "INSERT INTO daily_metrics (source, date, recovery_score, hrv_ms, resting_hr, "
+            "sleep_hours, rem_hours, deep_sleep_hours, light_sleep_hours, day_strain, "
+            "steps, calories_burned) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("garmin", d.isoformat(), None, round(hrv, 1), rhr, round(sleep, 2),
+             rem, deep, light, None, int(max(1500, rng.gauss(8500, 2800))),
+             int(max(1600, rng.gauss(2300, 250)))))
+    return DEVICE_SWITCH_GARMIN_DAYS
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="openclaw-biohub fixture seeder")
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--source", default="whoop",
         choices=["whoop", "oura", "libre", "openstrap", "all"],
         help="Which adapter(s) to seed (default: whoop)",
     )
+    group.add_argument(
+        "--scenario", choices=["device-switch"],
+        help="Named demo scenario (exclusive with --source)",
+    )
     args = parser.parse_args()
+    device_switch = args.scenario == "device-switch"
 
     sources = {"whoop", "oura", "libre", "openstrap"} if args.source == "all" else {args.source}
 
@@ -625,11 +667,18 @@ def main() -> int:
                 apply_schema(wconn, db2_ddl)
                 # With OpenStrap the WHOOP history ends 30 days ago so the
                 # band export can continue past it without future dates.
-                rollup = generate_whoop(
-                    wconn,
-                    OPENSTRAP_AHEAD_DAYS if "openstrap" in sources else 0)
+                if device_switch:
+                    rollup = generate_whoop(
+                        wconn, DEVICE_SWITCH_WHOOP_END_OFFSET,
+                        DEVICE_SWITCH_WHOOP_DAYS)
+                else:
+                    rollup = generate_whoop(
+                        wconn,
+                        OPENSTRAP_AHEAD_DAYS if "openstrap" in sources else 0)
                 wconn.commit()
             generate_health(hconn, rollup)
+            if device_switch:
+                generate_garmin_device_switch(hconn, rollup)
 
         # Oura
         if "oura" in sources:
@@ -675,7 +724,11 @@ def main() -> int:
     finally:
         hconn.close()
 
-    print(f"Wrote {DAYS} days of synthetic data ({', '.join(sorted(sources))}):")
+    if device_switch:
+        print(f"Wrote {DEVICE_SWITCH_WHOOP_DAYS} WHOOP + {DEVICE_SWITCH_GARMIN_DAYS} "
+              f"Garmin days of synthetic data (device-switch):")
+    else:
+        print(f"Wrote {DAYS} days of synthetic data ({', '.join(sorted(sources))}):")
     print(f"  {health_db_path}")
     print(f"    + {n_caliper} body_composition rows, {n_phases} tracking_phases")
     if "whoop" in sources:

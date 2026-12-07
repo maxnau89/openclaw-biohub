@@ -1,7 +1,8 @@
-// After a WHOOP -> OpenStrap switch the WHOOP-raw-bound arrays (recovery,
-// workouts) would go stale. These helpers continue them from OpenStrap data.
+// After a switch away from WHOOP the WHOOP-raw-bound arrays (recovery,
+// workouts) would go stale. These helpers continue them from the daily timeline
+// and OpenStrap data.
 import type { DailyRow, RecoveryRow, WorkoutRow } from '@/lib/whoop';
-import type { SourceSwitch } from '@/lib/source-merge';
+import { shownRecovery, type RecoveryMode } from './recovery-mode';
 
 export interface OsWorkout {
   start_ts: number; // epoch seconds
@@ -17,20 +18,44 @@ function dayIndex(date: string): number {
   return Math.floor(new Date(date + 'T00:00:00Z').getTime() / 86_400_000);
 }
 
-export function recoveryFromDaily(daily: DailyRow[], sw: SourceSwitch): RecoveryRow[] {
+// Rows for every date that has a shown score, newest first. In vendor mode
+// WHOOP-primary dates are skipped (they come from the raw WHOOP recovery
+// table); in biohub mode all dates are emitted so the series is one scale.
+export function recoveryFromDaily(daily: DailyRow[], mode: RecoveryMode): RecoveryRow[] {
   return daily
-    .filter(d => d.date >= sw.date && d.recovery_score != null)
+    .filter(d => (mode === 'biohub' || d.primary_source !== 'whoop') && shownRecovery(d, mode) != null)
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
     .map(d => ({
       cycle_id: -dayIndex(d.date),
       created_at: d.date + 'T08:00:00Z',
       score_state: 'SCORED',
-      recovery_score: d.recovery_score,
+      recovery_score: shownRecovery(d, mode),
       resting_heart_rate: d.resting_hr,
       hrv_rmssd_milli: d.hrv_ms,
       spo2_percentage: d.spo2,
       skin_temp_celsius: d.skin_temp_c,
     }));
+}
+
+// The page's recovery array, newest first (recovery[0] is the hero "latest").
+// Biohub mode: entirely from the daily timeline (one scale). Vendor mode with
+// any non-WHOOP primary date: timeline rows for those dates plus WHOOP raw rows
+// for WHOOP-primary dates (date = created_at's UTC date). Otherwise WHOOP raw.
+export function combineRecovery(daily: DailyRow[], whoopRaw: RecoveryRow[], mode: RecoveryMode): RecoveryRow[] {
+  let out: RecoveryRow[];
+  if (mode === 'biohub') {
+    out = recoveryFromDaily(daily, mode);
+  } else if (daily.some(d => d.primary_source !== 'whoop')) {
+    const whoopDates = new Set(daily.filter(d => d.primary_source === 'whoop').map(d => d.date));
+    out = [
+      ...recoveryFromDaily(daily, mode),
+      ...whoopRaw.filter(r => whoopDates.has(r.created_at.slice(0, 10))),
+    ];
+  } else {
+    out = [...whoopRaw];
+  }
+  const t = (r: RecoveryRow) => Date.parse(r.created_at) || 0;
+  return out.sort((a, b) => t(b) - t(a));
 }
 
 const ZONE_KEYS = [

@@ -10,7 +10,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { sourceLabel, switchLabel, type SourceSwitch } from '@/lib/source-merge';
+import { markerLabelOnLeft, sourceLabel, switchLabel, type SourceSwitch } from '@/lib/source-merge';
 
 interface Point {
   date: string;
@@ -36,8 +36,8 @@ interface Props {
   showBaseline?: boolean;
   /** Number of decimals for tooltip. */
   decimals?: number;
-  /** WHOOP→OpenStrap source switch; marked at the point with the matching date. */
-  switchMarker?: SourceSwitch | null;
+  /** Source switches; each is marked at the point with the matching date. */
+  switchMarkers?: SourceSwitch[];
 }
 
 export function BaselineLineChart({
@@ -51,7 +51,7 @@ export function BaselineLineChart({
   height = 140,
   showBaseline = true,
   decimals = 1,
-  switchMarker = null,
+  switchMarkers = [],
 }: Props) {
   // Sort ascending by date for left-to-right rendering
   const sorted = useMemo(() => {
@@ -119,7 +119,9 @@ export function BaselineLineChart({
   const fmt = (v: number) => (format ? format(v) : Number.isInteger(v) ? `${v}` : v.toFixed(decimals));
 
   const hoverPoint = hover ? sorted[hover.idx] : null;
-  const switchIdx = switchMarker ? sorted.findIndex(d => d.date === switchMarker.date) : -1;
+  const markers = switchMarkers
+    .map(sw => ({ sw, idx: sorted.findIndex(d => d.date === sw.date) }))
+    .filter(m => m.idx >= 0);
 
   return (
     <div className="w-full">
@@ -168,22 +170,25 @@ export function BaselineLineChart({
           ) : null
         )}
 
-        {/* Source switch marker */}
-        {switchIdx >= 0 && switchMarker && (
-          <>
-            <line x1={xOf(switchIdx)} x2={xOf(switchIdx)} y1={PAD_T} y2={H - PAD_B} stroke="rgba(251,191,36,0.7)" strokeWidth={1} />
-            <text
-              x={xOf(switchIdx)}
-              y={PAD_T + 8}
-              fontSize={8}
-              fill="rgba(252,211,77,0.8)"
-              textAnchor={switchIdx > n / 2 ? 'end' : 'start'}
-              dx={switchIdx > n / 2 ? -3 : 3}
-            >
-              {switchLabel(switchMarker)}
-            </text>
-          </>
-        )}
+        {/* Source switch markers */}
+        {markers.map(({ sw, idx }) => {
+          const left = markerLabelOnLeft(idx, n);
+          return (
+            <g key={sw.date}>
+              <line x1={xOf(idx)} x2={xOf(idx)} y1={PAD_T} y2={H - PAD_B} stroke="rgba(251,191,36,0.7)" strokeWidth={1} />
+              <text
+                x={xOf(idx)}
+                y={PAD_T + 8}
+                fontSize={8}
+                fill="rgba(252,211,77,0.8)"
+                textAnchor={left ? 'end' : 'start'}
+                dx={left ? -3 : 3}
+              >
+                {switchLabel(sw)}
+              </text>
+            </g>
+          );
+        })}
 
         {/* Hover overlay */}
         <rect

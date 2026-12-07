@@ -1,4 +1,4 @@
-# Clawscan note — biohub v0.6.0
+# Clawscan note — biohub v0.7.0
 
 Read-only adapter between an LLM agent and the user's local SQLite
 health DBs. **No network I/O, no credential handling, no dynamic
@@ -11,7 +11,7 @@ the agent to run is a `SELECT` against
 | Capability | Status | Note |
 |---|---|---|
 | Network access | None | All data is local SQLite. |
-| Credentials | None | OAuth tokens for adapters (WHOOP/Oura/Fitbit/Garmin) + the Libre/Apple-Health file-watch paths are written by the separate `biohub` CLI — out of this skill's surface. |
+| Credentials | None | OAuth tokens for adapters (WHOOP/Oura/Fitbit/Garmin) + the Libre/Apple-Health/OpenStrap watch-folder paths (no OAuth) are written by the separate `biohub` CLI — out of this skill's surface. |
 | Dynamic exec | None | No `eval`, `exec`, `pickle.loads`, `Function(...)`. |
 | File writes | None by the skill itself. It suggests an optional workspace-local `memory/` directory; never writes biometric data into shipped files. |
 | Shell shown | `sqlite3 "$HEALTH_DB" "SELECT ..."` only. Read-only on the user's own DB. No user input concatenated into commands. |
@@ -21,8 +21,11 @@ the agent to run is a `SELECT` against
 
 1. **OAuth / API names: WHOOP, Oura, Fitbit, Garmin, Apple Health.**
    The skill *describes* these adapters and tells the agent to suggest
-   `biohub connect <slug>` to the user. The skill never calls any of
-   them. All network I/O lives in the `biohub` Python CLI, not here.
+   `biohub connect <slug>` to the user (including when switching
+   devices; v0.7 adds any-device switching and a dashboard-only biohub
+   Recovery score). OpenStrap is not OAuth: it reads a local watch
+   folder. The skill never calls any of them. All network I/O lives in
+   the `biohub` Python CLI, not here.
 2. **Shell blocks in code samples.** SKILL.md contains
    `sqlite3 "$HEALTH_DB" "..."` recipes. These are documentation shown
    to the agent — not parameterized injection points. All queries are
@@ -64,7 +67,7 @@ The skill itself is a strictly local consumer.
 |---|---|
 | Repo | https://github.com/maxnau89/openclaw-biohub |
 | License | MIT (skill + backing software) |
-| Tests | 177 Python + 33 dashboard, all green |
-| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.6.0 |
+| Tests | 219 Python + 84 dashboard, all green |
+| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.7.0 |
 | CI | https://github.com/maxnau89/openclaw-biohub/actions |
 | Maintainer | github.com/maxnau89 |

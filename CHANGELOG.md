@@ -7,29 +7,52 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-07
+
 ### Added
 
+- **Any-device switch timeline**: switch from any adapter to any other,
+  any number of times. Charts show an "A → B" marker at every switch.
+- **biohub Recovery v1**: a device-independent 0-100 recovery score from
+  HRV, resting HR and sleep against a 30-day per-device baseline (needs
+  4 baseline days). Shown for the whole history when a source has no
+  vendor recovery, labelled "biohub Recovery v1".
+- **Vendor / biohub toggle** on the recovery card.
+- **Guide** [Switching devices](docs/guides/switching-devices.md).
+- **Demo data**: `fixtures/seed.py --scenario device-switch` (WHOOP,
+  then Garmin, with a 5-day overlap).
 - **OpenStrap Edge adapter** (`openstrap`, experimental, fixtures only):
   ingests Edge CSV exports (daily, workouts, sleep, metrics) and
   plaintext auto-backups (`.db` / `.db.gz`) from a watch folder.
-- **Switch-date merge**: after leaving WHOOP, the dashboard takes scores
-  from WHOOP up to the last scored recovery and from OpenStrap after it,
-  with a "WHOOP → OpenStrap" chart marker and per-point source tooltips.
-  A 3-day sync-lag guard keeps the marker from flickering: the switch
-  only appears once WHOOP has been silent for at least 3 days while
-  another source kept scoring. Bedtime/waketime and respiratory rate
-  continue from OpenStrap after the switch.
+- **Source timeline merge**: each day takes its scores from one primary
+  source. The better-ranked device stays primary while it reports; a
+  switch (chart marker "A → B", per-point source tooltips) appears once
+  it has been silent for 3 days or more. Shorter gaps are bridged, and
+  another device filling in for less than 7 days between two stretches
+  of the same device is absorbed (no markers). After WHOOP → OpenStrap,
+  bedtime/waketime, respiratory rate and workouts continue from
+  OpenStrap.
+- `BIOHUB_SOURCE_PRIORITY` (comma-separated adapter slugs, default
+  `whoop, oura, openstrap, garmin, fitbit, apple-health, libre`) sets
+  which source wins when several report the same day.
 - **Guide** [WHOOP → OpenStrap](docs/guides/whoop-to-openstrap.md),
   including the WHOOP 5.0/MG firmware 50.43+ token caveat.
 
 ### Changed
 
+- **Default source rank**: Oura now outranks Apple Health. Older
+  sources now show a switch marker too (for example "Oura → WHOOP").
+- **Recovery display** may default to biohub Recovery when a device
+  without its own recovery score (Garmin, Fitbit, Apple Health) is in
+  the history: from the first vendor-scored device on, once such a
+  device has been primary for a week. The Vendor / biohub toggle
+  switches back.
 - **Behaviour change for multi-source users:** score fields (recovery,
   strain, sleep) are no longer filled from other sources. For example,
   Apple Health HRV no longer fills a missing WHOOP day. Steps and
   calories still fill from any source. History from a source used
-  before WHOOP (for example Oura) keeps its own scores for the days
-  before the first scored WHOOP recovery.
+  before WHOOP (for example Oura) keeps its own scores for the days it
+  was the primary source.
 
 ## [0.6.0] — 2026-12-07
 
@@ -370,7 +393,8 @@ wellness-coach persona pack, systemd unit + templated secrets file,
 synthetic fixtures (`fixtures/seed.py`), 15 pytest tests, GitHub
 Actions CI.
 
-[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.3.0...v0.4.0

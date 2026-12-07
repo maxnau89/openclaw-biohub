@@ -8,6 +8,7 @@ import { GlassCard, CardHeader } from '@/components/cards/GlassCard';
 import { useSearchParams } from 'next/navigation';
 import { Heart, Moon, Dumbbell, Activity, Droplets, TrendingUp, User, ExternalLink, Upload, Brain, AlertTriangle, Zap, ChevronDown, ChevronUp, CheckCircle, RefreshCw, Pill, Plus, Trash2, FileUp, Link2, Calendar, Flame, Wind } from 'lucide-react';
 import type { SourceSwitch } from '@/lib/source-merge';
+import { shownRecovery, avgShownRecovery, type RecoveryMode } from '@/lib/recovery-mode';
 import { sourceLabel, switchLabel } from '@/lib/source-merge';
 import type { WhoopData, Supplement, SupplementLog, SupplementsData, SupplementCorrelation } from '@/lib/whoop';
 import { BaselineLineChart } from '@/components/health/BaselineLineChart';
@@ -1750,7 +1751,7 @@ function asPoint(d: DailyT, key: keyof DailyT) {
   return { date: d.date, value: (d[key] as number | null | undefined) ?? null };
 }
 
-function monthAverages(daily: DailyT[]) {
+function monthAverages(daily: DailyT[], mode: RecoveryMode) {
   // Current calendar month + previous calendar month.
   const byMonth = new Map<string, DailyT[]>();
   for (const d of daily) {
@@ -1766,18 +1767,22 @@ function monthAverages(daily: DailyT[]) {
     if (!vs.length) return null;
     return vs.reduce((s, v) => s + v, 0) / vs.length;
   };
+  const avgRecovery = (rows: DailyT[]): number | null => {
+    const vs = rows.map(r => shownRecovery(r, mode)).filter((v): v is number => v != null);
+    return vs.length ? vs.reduce((s, v) => s + v, 0) / vs.length : null;
+  };
   return {
     curLabel: keys[0] ?? '—',
     prevLabel: keys[1] ?? '—',
     cur: {
-      recovery: avg(cur, 'recovery_score'),
+      recovery: avgRecovery(cur),
       strain: avg(cur, 'day_strain'),
       sleep: avg(cur, 'sleep_hours'),
       hrv: avg(cur, 'hrv_ms'),
       rhr: avg(cur, 'resting_hr'),
     },
     prev: {
-      recovery: avg(prev, 'recovery_score'),
+      recovery: avgRecovery(prev),
       strain: avg(prev, 'day_strain'),
       sleep: avg(prev, 'sleep_hours'),
       hrv: avg(prev, 'hrv_ms'),
@@ -1786,17 +1791,32 @@ function monthAverages(daily: DailyT[]) {
   };
 }
 
-function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
+function OverviewTab({ data, range, days, rangeData, latest, latestDaily, mode, modeControl }: {
   data: WhoopData;
+  mode: RecoveryMode;
+  modeControl: React.ReactNode;
   range: string;
   days: number;
   rangeData: DailyT[];
   latest: WhoopData['recovery'][number] | undefined;
   latestDaily: DailyT | undefined;
 }) {
-  const todayRecovery = latest?.recovery_score ?? latestDaily?.recovery_score ?? null;
+  // data.recovery[0] carries scores in data.recoveryMode; for the other mode use
+  // the newest daily row with a shown score. The label is the shown row's date.
+  const heroDaily = mode !== data.recoveryMode
+    ? data.daily.find(d => shownRecovery(d, mode) != null)
+    : undefined;
+  const todayRecovery = mode !== data.recoveryMode
+    ? (heroDaily ? shownRecovery(heroDaily, mode) : null)
+    : latest?.recovery_score ?? (latestDaily ? shownRecovery(latestDaily, mode) : null);
+  const recoveryDate = mode !== data.recoveryMode
+    ? heroDaily?.date ?? ''
+    : latest?.recovery_score != null ? latest.created_at.slice(0, 10) : latestDaily?.date ?? '';
+  const avgRecovery = mode === data.recoveryMode
+    ? data.stats.avgRecovery
+    : avgShownRecovery(data.daily, data.sourceSwitches, mode);
   const todayStrain = latestDaily?.day_strain ?? data.cycles[0]?.strain ?? null;
-  const months = monthAverages(data.daily);
+  const months = monthAverages(data.daily, mode);
 
   // 30d window for distribution
   const last30 = data.daily.slice(0, 30);
@@ -1806,7 +1826,7 @@ function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
       {/* Top: 2 prominent gauges + 4 stat cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <GlassCard className="flex items-center justify-center py-6">
-          <RecoveryDonut value={todayRecovery} sub={latestDaily?.date ?? ''} />
+          <RecoveryDonut value={todayRecovery} sub={recoveryDate} />
         </GlassCard>
         <GlassCard className="flex items-center justify-center py-6">
           <StrainGauge value={todayStrain} sub={latestDaily?.date ?? ''} />
@@ -1827,7 +1847,7 @@ function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
       {/* 90d stat row (kept from old design for parity) */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         {[
-          { label: 'Recovery', value: data.stats.avgRecovery != null ? `${data.stats.avgRecovery}%` : '—', color: rc(data.stats.avgRecovery), sub: 'avg' },
+          { label: 'Recovery', value: avgRecovery != null ? `${avgRecovery}%` : '—', color: rc(avgRecovery), sub: 'avg' },
           { label: 'HRV', value: data.stats.avgHRV != null ? `${data.stats.avgHRV}ms` : '—', color: 'text-cyan-400', sub: 'avg' },
           { label: 'Resting HR', value: data.stats.avgRestingHR != null ? `${data.stats.avgRestingHR}bpm` : '—', color: 'text-rose-400', sub: 'avg' },
           { label: 'Day Strain', value: data.stats.avgDayStrain != null ? `${data.stats.avgDayStrain}` : '—', color: 'text-cyan-300', sub: 'avg' },
@@ -1844,9 +1864,9 @@ function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
 
       {/* Recovery 30d chart with color-coded bars */}
       <GlassCard>
-        <CardHeader icon={<Activity size={16} className="text-emerald-400" />} title={`Recovery (${range === 'all' ? 'all time' : range + ' days'})`} />
-        <ColorBarChart switchMarker={data.sourceSwitch}
-          data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.recovery_score }))}
+        <CardHeader icon={<Activity size={16} className="text-emerald-400" />} title={`Recovery (${range === 'all' ? 'all time' : range + ' days'})`} badge={modeControl} />
+        <ColorBarChart switchMarkers={data.sourceSwitches}
+          data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: shownRecovery(d, mode) }))}
           colorFn={(v) => recoveryColor(v)}
           unit="%"
           yMin={0}
@@ -1860,9 +1880,9 @@ function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
 
       {/* Recovery distribution */}
       <GlassCard>
-        <CardHeader icon={<TrendingUp size={16} className="text-emerald-400" />} title="Recovery Distribution" badge={<span className="text-[10px] text-white/20">{last30.filter(d => d.recovery_score != null).length} days</span>} />
+        <CardHeader icon={<TrendingUp size={16} className="text-emerald-400" />} title="Recovery Distribution" badge={<span className="text-[10px] text-white/20">{last30.filter(d => shownRecovery(d, mode) != null).length} days</span>} />
         <div className="mt-2">
-          <RecoveryDistribution scores={last30.map(d => d.recovery_score)} />
+          <RecoveryDistribution scores={last30.map(d => shownRecovery(d, mode))} />
         </div>
       </GlassCard>
 
@@ -1929,7 +1949,7 @@ function StrainTab({ data, days, rangeData }: { data: WhoopData; days: number; r
         </GlassCard>
         <GlassCard className="lg:col-span-2">
           <CardHeader icon={<Flame size={16} className="text-orange-400" />} title="Day Strain Trend" />
-          <ColorBarChart switchMarker={data.sourceSwitch}
+          <ColorBarChart switchMarkers={data.sourceSwitches}
             data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.day_strain }))}
             colorFn={(v) => strainColor(v)}
             unit=""
@@ -1999,40 +2019,40 @@ function StrainTab({ data, days, rangeData }: { data: WhoopData; days: number; r
   );
 }
 
-function TrendsTab({ rangeData, days, switchMarker }: { rangeData: DailyT[]; days: number; switchMarker: SourceSwitch | null }) {
+function TrendsTab({ rangeData, days, switchMarkers, mode, modeControl }: { rangeData: DailyT[]; days: number; switchMarkers: SourceSwitch[]; mode: RecoveryMode; modeControl: React.ReactNode }) {
   // grid of baseline line charts (the Whoop Health Monitor look)
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <GlassCard>
           <CardHeader icon={<TrendingUp size={16} className="text-cyan-400" />} title="HRV" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.hrv_ms != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.hrv_ms }))} label="HRV" unit="ms" color="#22d3ee" decimals={1} />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.hrv_ms }))} label="HRV" unit="ms" color="#22d3ee" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Heart size={16} className="text-rose-400" />} title="Resting Heart Rate" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.resting_hr != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.resting_hr }))} label="RHR" unit="bpm" color="#f43f5e" decimals={0} lowerIsBetter />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.resting_hr }))} label="RHR" unit="bpm" color="#f43f5e" decimals={0} lowerIsBetter />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Wind size={16} className="text-teal-400" />} title="Respiratory Rate" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.respiratory_rate != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp Rate" unit="rpm" color="#2dd4bf" decimals={1} />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp Rate" unit="rpm" color="#2dd4bf" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Activity size={16} className="text-orange-400" />} title="Skin Temperature" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.skin_temp_c != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.skin_temp_c }))} label="Skin Temp" unit="°C" color="#fb923c" decimals={2} />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.skin_temp_c }))} label="Skin Temp" unit="°C" color="#fb923c" decimals={2} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Droplets size={16} className="text-blue-400" />} title="Blood Oxygen" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.spo2 != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.spo2 }))} label="SpO₂" unit="%" color="#60a5fa" decimals={1} />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.spo2 }))} label="SpO₂" unit="%" color="#60a5fa" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Moon size={16} className="text-indigo-400" />} title="Sleep Duration" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.sleep_hours != null).length} d</span>} />
-          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_hours }))} label="Sleep" unit="h" color="#818cf8" decimals={2} />
+          <BaselineLineChart switchMarkers={switchMarkers} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_hours }))} label="Sleep" unit="h" color="#818cf8" decimals={2} />
         </GlassCard>
       </div>
 
       {/* Daily log table (kept) */}
       <GlassCard>
-        <CardHeader icon={<Activity size={16} />} title="Daily Log" badge={<span className="text-[10px] text-white/20">{rangeData.length} days</span>} />
+        <CardHeader icon={<Activity size={16} />} title="Daily Log" badge={<span className="flex items-center gap-2">{modeControl}<span className="text-[10px] text-white/20">{rangeData.length} days</span></span>} />
         <div className="overflow-x-auto mt-2">
           <table className="w-full text-xs">
             <thead><tr className="text-white/25 text-left">
@@ -2050,7 +2070,7 @@ function TrendsTab({ rangeData, days, switchMarker }: { rangeData: DailyT[]; day
               {rangeData.map(d => (
                 <tr key={d.date} className="hover:bg-white/[0.02]">
                   <td className="py-1.5 text-white/50">{d.date}</td>
-                  <td className={`py-1.5 font-semibold ${rc(d.recovery_score)}`}>{d.recovery_score ?? '—'}%</td>
+                  <td className={`py-1.5 font-semibold ${rc(shownRecovery(d, mode))}`}>{shownRecovery(d, mode) ?? '—'}%</td>
                   <td className="py-1.5 tabular-nums" style={{ color: d.day_strain != null ? strainColor(d.day_strain) : 'rgba(255,255,255,0.3)' }}>{d.day_strain?.toFixed(1) ?? '—'}</td>
                   <td className="py-1.5 text-cyan-400/70">{d.hrv_ms?.toFixed(0) ?? '—'}</td>
                   <td className="py-1.5 text-rose-400/70">{d.resting_hr ?? '—'}</td>
@@ -2096,7 +2116,7 @@ function SleepTab({ data, rangeData, days }: { data: WhoopData; rangeData: Daily
         </GlassCard>
         <GlassCard className="lg:col-span-2">
           <CardHeader icon={<Activity size={16} className="text-violet-400" />} title="Sleep Performance" />
-          <ColorBarChart switchMarker={data.sourceSwitch}
+          <ColorBarChart switchMarkers={data.sourceSwitches}
             data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_performance }))}
             colorFn={(v) => v >= 90 ? '#22c55e' : v >= 70 ? '#eab308' : '#ef4444'}
             unit="%"
@@ -2147,11 +2167,11 @@ function SleepTab({ data, rangeData, days }: { data: WhoopData; rangeData: Daily
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <GlassCard>
           <CardHeader icon={<Wind size={16} className="text-teal-400" />} title="Respiratory Rate" />
-          <BaselineLineChart switchMarker={data.sourceSwitch} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp" unit="rpm" color="#2dd4bf" decimals={1} />
+          <BaselineLineChart switchMarkers={data.sourceSwitches} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp" unit="rpm" color="#2dd4bf" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Activity size={16} className="text-emerald-400" />} title="Sleep Efficiency" />
-          <BaselineLineChart switchMarker={data.sourceSwitch} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_efficiency }))} label="Efficiency" unit="%" color="#34d399" decimals={1} />
+          <BaselineLineChart switchMarkers={data.sourceSwitches} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_efficiency }))} label="Efficiency" unit="%" color="#34d399" decimals={1} />
         </GlassCard>
       </div>
 
@@ -2290,10 +2310,42 @@ function WorkoutsTab({ data }: { data: WhoopData }) {
   );
 }
 
+const BIOHUB_RECOVERY_TOOLTIP = "biohub's own score from your HRV, resting HR and sleep against your 30-day baseline on each device. Same method on every device. Not a WHOOP/Oura score, not medical advice.";
+
+function RecoveryModeControl({ mode, canToggle, onChange, version }: {
+  mode: RecoveryMode;
+  canToggle: boolean;
+  onChange: (m: RecoveryMode) => void;
+  version: string;
+}) {
+  return (
+    <span className="flex items-center gap-2">
+      {canToggle && (
+        <span className="flex items-center gap-0.5 bg-white/[0.03] rounded-md p-0.5 border border-white/[0.06]">
+          {(['vendor', 'biohub'] as const).map(m => (
+            <button key={m} onClick={() => onChange(m)}
+              className={`px-2 py-0.5 rounded text-[10px] font-medium transition-all ${
+                mode === m ? 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/30' : 'text-white/30 hover:text-white/50 border border-transparent'
+              }`}>{m === 'vendor' ? 'Vendor' : 'biohub'}</button>
+          ))}
+        </span>
+      )}
+      {mode === 'biohub' && (
+        <span title={BIOHUB_RECOVERY_TOOLTIP}
+          className="text-[10px] text-emerald-400/70 bg-emerald-500/10 border border-emerald-500/20 rounded px-1.5 py-0.5 cursor-help">
+          biohub Recovery {version}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function HealthContent() {
   const searchParams = useSearchParams();
   const activeTab = searchParams.get('tab') || 'overview';
   const [range, setRange] = useState('30');
+  // null = follow the server's pick (data arrives async, so no initial-state copy).
+  const [modeOverride, setModeOverride] = useState<RecoveryMode | null>(null);
   const { data, loading, refresh } = useAutoRefresh<WhoopData>('/api/whoop', 30000);
   const { data: tokenStatus } = useAutoRefresh<{ has_access_token: boolean; has_refresh_token: boolean; token_remaining_seconds: number }>('/api/whoop/status', 60000);
   const days = range === 'all' ? 0 : parseInt(range);
@@ -2312,6 +2364,9 @@ function HealthContent() {
 
   const latest = data.recovery[0];
   const latestDaily = data.daily[0];
+  const mode: RecoveryMode = modeOverride ?? data.recoveryMode;
+  const canToggle = data.daily.some(d => d.vendor_recovery != null) && data.daily.some(d => d.biohub_recovery != null);
+  const modeControl = <RecoveryModeControl mode={mode} canToggle={canToggle} onChange={setModeOverride} version={data.biohubRecoveryVersion} />;
   const last30 = data.daily.slice(0, 30);
   const rangeData = days === 0 ? data.daily : data.daily.slice(0, days);
 
@@ -2356,7 +2411,7 @@ function HealthContent() {
 
       {/* ───────── OVERVIEW ───────── */}
       {activeTab === 'overview' && (
-        <OverviewTab data={data} range={range} days={days} rangeData={rangeData} latest={latest} latestDaily={latestDaily} />
+        <OverviewTab data={data} range={range} days={days} rangeData={rangeData} latest={latest} latestDaily={latestDaily} mode={mode} modeControl={modeControl} />
       )}
 
       {/* ───────── STRAIN ───────── */}
@@ -2366,7 +2421,7 @@ function HealthContent() {
 
       {/* ───────── TRENDS ───────── */}
       {activeTab === 'trends' && (
-        <TrendsTab rangeData={rangeData} days={days} switchMarker={data.sourceSwitch} />
+        <TrendsTab rangeData={rangeData} days={days} switchMarkers={data.sourceSwitches} mode={mode} modeControl={modeControl} />
       )}
 
       {/* ───────── SLEEP ───────── */}

@@ -96,3 +96,6 @@ WHOOP recovery day.
 - **Bio Age:** heart-rate-zone and strength markers show as "missing"
   after the switch for now. OpenStrap per-workout zones are already
   stored for a later port.
+
+For switches between other devices, see the generic
+[switching guide](switching-devices.md).

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { sourceLabel, switchLabel, type SourceSwitch } from '@/lib/source-merge';
+import { markerLabelOnLeft, sourceLabel, switchLabel, type SourceSwitch } from '@/lib/source-merge';
 
 /**
  * ColorBarChart — vertical bars with per-bar color (e.g. recovery, strain).
@@ -27,8 +27,8 @@ interface Props {
   yMin?: number;
   yMax?: number;
   decimals?: number;
-  /** WHOOP→OpenStrap source switch; marked on the bar with the matching date. */
-  switchMarker?: SourceSwitch | null;
+  /** Source switches; each is marked on the bar with the matching date. */
+  switchMarkers?: SourceSwitch[];
 }
 
 export function ColorBarChart({
@@ -40,7 +40,7 @@ export function ColorBarChart({
   yMin,
   yMax,
   decimals = 0,
-  switchMarker = null,
+  switchMarkers = [],
 }: Props) {
   const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date));
   const [hover, setHover] = useState<number | null>(null);
@@ -92,14 +92,14 @@ export function ColorBarChart({
                 onMouseLeave={() => setHover(null)}
               >
                 <div className="w-full rounded-sm transition-opacity hover:opacity-80" style={{ height: `${h}%`, background: c }} />
-                {switchMarker && d.date === switchMarker.date && (
-                  <>
+                {switchMarkers.filter(sw => sw.date === d.date).map(sw => (
+                  <div key={sw.date}>
                     <div className="absolute left-0 top-0 bottom-0 w-px bg-amber-400/70 pointer-events-none" />
-                    <div className="absolute -top-4 left-0 text-[8px] text-amber-300/80 whitespace-nowrap pointer-events-none">
-                      {switchLabel(switchMarker)}
+                    <div className={`absolute -top-4 text-[8px] text-amber-300/80 whitespace-nowrap pointer-events-none ${markerLabelOnLeft(i, sorted.length) ? 'right-full pr-0.5' : 'left-0'}`}>
+                      {switchLabel(sw)}
                     </div>
-                  </>
-                )}
+                  </div>
+                ))}
                 {hover === i && v != null && (
                   <div className="absolute -top-7 left-1/2 -translate-x-1/2 bg-black/90 border border-white/10 rounded px-1.5 py-0.5 text-[9px] whitespace-nowrap z-20">
                     <span className="text-white/85">{typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(1)) : v}{unit}</span>
