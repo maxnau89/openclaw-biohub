@@ -32,7 +32,7 @@ import random
 import math
 import sqlite3
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 SEED = 42
@@ -75,7 +75,8 @@ def _walk(start_value: float, drift: float, noise: float, length: int,
     return out
 
 
-def generate_whoop(conn: sqlite3.Connection) -> list[dict]:
+def generate_whoop(conn: sqlite3.Connection, end_offset_days: int = 0) -> list[dict]:
+    """``end_offset_days`` shifts the history so it ends that many days before today."""
     rng = random.Random(SEED)
     # User profile + body measurements
     conn.execute(
@@ -111,7 +112,7 @@ def generate_whoop(conn: sqlite3.Connection) -> list[dict]:
         recovery.append(max(5, min(99, adj + rng.gauss(0, 5))))
 
     start = datetime.now(timezone.utc).replace(tzinfo=None).replace(hour=8, minute=0, second=0, microsecond=0) \
-        - timedelta(days=DAYS - 1)
+        - timedelta(days=DAYS - 1 + end_offset_days)
 
     daily_rollup: list[dict] = []
     for i in range(DAYS):
@@ -546,16 +547,54 @@ def generate_body_composition_and_phases(conn: sqlite3.Connection) -> tuple[int,
     return caliper_rows, len(phases)
 
 
+OPENSTRAP_OVERLAP_DAYS = 7
+OPENSTRAP_AHEAD_DAYS = 30
+
+
+def generate_openstrap(data_dir: Path, hconn: sqlite3.Connection,
+                       whoop_last: date) -> int:
+    """Write a synthetic Edge export that overlaps WHOOP's last 7 days and
+    continues 30 days past ``whoop_last``, then ingest + roll it up.
+
+    Returns daily_metrics rows added with source='openstrap'.
+    """
+    import json
+    sys.path.insert(0, str(ADAPTERS_DIR.parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from openstrap_export import make_edge_db
+    from adapters.openstrap.sync import OpenStrapAdapter
+
+    inbox = data_dir.parent / "biohub-inbox" / "openstrap"
+    inbox.mkdir(parents=True, exist_ok=True)
+    for old in inbox.glob("openstrap-*.db.gz"):
+        old.unlink()
+    first = whoop_last - timedelta(days=OPENSTRAP_OVERLAP_DAYS - 1)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    make_edge_db(inbox / f"openstrap-{stamp}.db.gz",
+                 days=OPENSTRAP_OVERLAP_DAYS + OPENSTRAP_AHEAD_DAYS,
+                 gz=True, start=first)
+
+    adapter = OpenStrapAdapter()
+    adapter.secrets_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.secrets_path.write_text(json.dumps({"watch_dir": str(inbox), "tz": "UTC"}))
+    adapter.raw_db_path.unlink(missing_ok=True)
+    hconn.commit()  # release write lock before the adapter opens health.db
+    res = adapter.sync()
+    if res.error:
+        raise RuntimeError(f"openstrap seed sync failed: {res.error}")
+    return adapter.rollup_to_health_db()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="openclaw-biohub fixture seeder")
     parser.add_argument(
         "--source", default="whoop",
-        choices=["whoop", "oura", "libre", "all"],
+        choices=["whoop", "oura", "libre", "openstrap", "all"],
         help="Which adapter(s) to seed (default: whoop)",
     )
     args = parser.parse_args()
 
-    sources = {"whoop", "oura", "libre"} if args.source == "all" else {args.source}
+    sources = {"whoop", "oura", "libre", "openstrap"} if args.source == "all" else {args.source}
 
     data_dir = resolve_data_dir()
     health_db_path = data_dir / "health.db"
@@ -584,7 +623,11 @@ def main() -> int:
         if "whoop" in sources:
             with sqlite3.connect(whoop_db_path) as wconn:
                 apply_schema(wconn, db2_ddl)
-                rollup = generate_whoop(wconn)
+                # With OpenStrap the WHOOP history ends 30 days ago so the
+                # band export can continue past it without future dates.
+                rollup = generate_whoop(
+                    wconn,
+                    OPENSTRAP_AHEAD_DAYS if "openstrap" in sources else 0)
                 wconn.commit()
             generate_health(hconn, rollup)
 
@@ -615,6 +658,16 @@ def main() -> int:
             if "whoop" not in sources and "oura" not in sources:
                 generate_health(hconn, [])
 
+        # OpenStrap Edge export — overlaps WHOOP's last 7 days, then continues.
+        n_openstrap = 0
+        if "openstrap" in sources:
+            if "whoop" not in sources and "oura" not in sources and "libre" not in sources:
+                generate_health(hconn, [])
+            # The export runs OPENSTRAP_AHEAD_DAYS past ``last`` and must end
+            # today, with or without WHOOP (no future dates).
+            last = datetime.now(timezone.utc).date() - timedelta(days=OPENSTRAP_AHEAD_DAYS)
+            n_openstrap = generate_openstrap(data_dir, hconn, last)
+
         # body_composition + tracking_phases are source-agnostic — always seed
         n_caliper, n_phases = generate_body_composition_and_phases(hconn)
 
@@ -631,6 +684,9 @@ def main() -> int:
         print(f"  {oura_db_path}")
     if "libre" in sources:
         print(f"  {libre_db_path}  ({n_glucose} glucose readings)")
+    if "openstrap" in sources:
+        print(f"  openstrap export in {data_dir.parent / 'biohub-inbox' / 'openstrap'}"
+              f"  ({n_openstrap} daily_metrics rows)")
     return 0
 
 

@@ -10,10 +10,12 @@
  */
 
 import { useMemo, useState } from 'react';
+import { sourceLabel, switchLabel, type SourceSwitch } from '@/lib/source-merge';
 
 interface Point {
   date: string;
   value: number | null | undefined;
+  source?: string;
 }
 
 interface Props {
@@ -34,6 +36,8 @@ interface Props {
   showBaseline?: boolean;
   /** Number of decimals for tooltip. */
   decimals?: number;
+  /** WHOOP→OpenStrap source switch; marked at the point with the matching date. */
+  switchMarker?: SourceSwitch | null;
 }
 
 export function BaselineLineChart({
@@ -47,6 +51,7 @@ export function BaselineLineChart({
   height = 140,
   showBaseline = true,
   decimals = 1,
+  switchMarker = null,
 }: Props) {
   // Sort ascending by date for left-to-right rendering
   const sorted = useMemo(() => {
@@ -114,6 +119,7 @@ export function BaselineLineChart({
   const fmt = (v: number) => (format ? format(v) : Number.isInteger(v) ? `${v}` : v.toFixed(decimals));
 
   const hoverPoint = hover ? sorted[hover.idx] : null;
+  const switchIdx = switchMarker ? sorted.findIndex(d => d.date === switchMarker.date) : -1;
 
   return (
     <div className="w-full">
@@ -160,6 +166,23 @@ export function BaselineLineChart({
           d.value != null ? (
             <circle key={i} cx={xOf(i)} cy={yOf(d.value)} r={1.6} fill={color} />
           ) : null
+        )}
+
+        {/* Source switch marker */}
+        {switchIdx >= 0 && switchMarker && (
+          <>
+            <line x1={xOf(switchIdx)} x2={xOf(switchIdx)} y1={PAD_T} y2={H - PAD_B} stroke="rgba(251,191,36,0.7)" strokeWidth={1} />
+            <text
+              x={xOf(switchIdx)}
+              y={PAD_T + 8}
+              fontSize={8}
+              fill="rgba(252,211,77,0.8)"
+              textAnchor={switchIdx > n / 2 ? 'end' : 'start'}
+              dx={switchIdx > n / 2 ? -3 : 3}
+            >
+              {switchLabel(switchMarker)}
+            </text>
+          </>
         )}
 
         {/* Hover overlay */}
@@ -214,7 +237,7 @@ export function BaselineLineChart({
         </div>
         {hover && hoverPoint && hoverPoint.value != null && (
           <div className="text-white/50">
-            {hoverPoint.date}: <span style={{ color }} className="font-semibold">{fmt(hoverPoint.value as number)}{unit}</span>
+            {hoverPoint.date}{hoverPoint.source ? ` · ${sourceLabel(hoverPoint.source)}` : ''}: <span style={{ color }} className="font-semibold">{fmt(hoverPoint.value as number)}{unit}</span>
           </div>
         )}
       </div>

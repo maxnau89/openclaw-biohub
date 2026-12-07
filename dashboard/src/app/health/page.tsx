@@ -7,6 +7,8 @@ import { TabBar } from '@/components/layout/TabBar';
 import { GlassCard, CardHeader } from '@/components/cards/GlassCard';
 import { useSearchParams } from 'next/navigation';
 import { Heart, Moon, Dumbbell, Activity, Droplets, TrendingUp, User, ExternalLink, Upload, Brain, AlertTriangle, Zap, ChevronDown, ChevronUp, CheckCircle, RefreshCw, Pill, Plus, Trash2, FileUp, Link2, Calendar, Flame, Wind } from 'lucide-react';
+import type { SourceSwitch } from '@/lib/source-merge';
+import { sourceLabel, switchLabel } from '@/lib/source-merge';
 import type { WhoopData, Supplement, SupplementLog, SupplementsData, SupplementCorrelation } from '@/lib/whoop';
 import { BaselineLineChart } from '@/components/health/BaselineLineChart';
 import { StrainGauge } from '@/components/health/StrainGauge';
@@ -107,7 +109,7 @@ function TimeRangeSelector({ value, onChange }: { value: string; onChange: (v: s
   );
 }
 
-function ScaledBarChart({ data, color, colorFn, valueKey, label, unit, days }: {
+function ScaledBarChart({ data, color, colorFn, valueKey, label, unit, days, switchMarker = null }: {
   data: Record<string, unknown>[];
   color: string;
   colorFn?: (v: number) => string;
@@ -115,6 +117,7 @@ function ScaledBarChart({ data, color, colorFn, valueKey, label, unit, days }: {
   label: string;
   unit: string;
   days: number;
+  switchMarker?: SourceSwitch | null;
 }) {
   const sliced = days === 0 ? [...data].reverse() : [...data.slice(0, days)].reverse();
   const values = sliced.map(d => (d[valueKey] as number) ?? 0).filter(v => v > 0);
@@ -142,8 +145,16 @@ function ScaledBarChart({ data, color, colorFn, valueKey, label, unit, days }: {
             return (
               <div key={String(d.date || i)} className="flex-1 h-full flex flex-col justify-end group relative">
                 <div className={`w-full rounded-sm ${colorFn ? colorFn(v) : color} transition-all hover:opacity-80`} style={{ height: `${Math.max(pct, 2)}%` }} />
+                {switchMarker && d.date === switchMarker.date && (
+                  <>
+                    <div className="absolute left-0 top-0 bottom-0 w-px bg-amber-400/70 pointer-events-none" />
+                    <div className="absolute -top-4 left-0 text-[8px] text-amber-300/80 whitespace-nowrap pointer-events-none">
+                      {switchLabel(switchMarker)}
+                    </div>
+                  </>
+                )}
                 <div className="absolute -top-7 left-1/2 -translate-x-1/2 bg-black/90 text-white/80 text-[9px] px-1.5 py-0.5 rounded opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-20">
-                  {typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(1)) : v}{unit} · {String(d.date)}
+                  {typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(1)) : v}{unit} · {String(d.date)}{d.primary_source ? ` · ${sourceLabel(String(d.primary_source))}` : ''}
                 </div>
               </div>
             );
@@ -1834,8 +1845,8 @@ function OverviewTab({ data, range, days, rangeData, latest, latestDaily }: {
       {/* Recovery 30d chart with color-coded bars */}
       <GlassCard>
         <CardHeader icon={<Activity size={16} className="text-emerald-400" />} title={`Recovery (${range === 'all' ? 'all time' : range + ' days'})`} />
-        <ColorBarChart
-          data={rangeData.map(d => ({ date: d.date, value: d.recovery_score }))}
+        <ColorBarChart switchMarker={data.sourceSwitch}
+          data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.recovery_score }))}
           colorFn={(v) => recoveryColor(v)}
           unit="%"
           yMin={0}
@@ -1918,8 +1929,8 @@ function StrainTab({ data, days, rangeData }: { data: WhoopData; days: number; r
         </GlassCard>
         <GlassCard className="lg:col-span-2">
           <CardHeader icon={<Flame size={16} className="text-orange-400" />} title="Day Strain Trend" />
-          <ColorBarChart
-            data={rangeData.map(d => ({ date: d.date, value: d.day_strain }))}
+          <ColorBarChart switchMarker={data.sourceSwitch}
+            data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.day_strain }))}
             colorFn={(v) => strainColor(v)}
             unit=""
             yMin={0}
@@ -1988,34 +1999,34 @@ function StrainTab({ data, days, rangeData }: { data: WhoopData; days: number; r
   );
 }
 
-function TrendsTab({ rangeData, days }: { rangeData: DailyT[]; days: number }) {
+function TrendsTab({ rangeData, days, switchMarker }: { rangeData: DailyT[]; days: number; switchMarker: SourceSwitch | null }) {
   // grid of baseline line charts (the Whoop Health Monitor look)
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <GlassCard>
           <CardHeader icon={<TrendingUp size={16} className="text-cyan-400" />} title="HRV" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.hrv_ms != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.hrv_ms }))} label="HRV" unit="ms" color="#22d3ee" decimals={1} />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.hrv_ms }))} label="HRV" unit="ms" color="#22d3ee" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Heart size={16} className="text-rose-400" />} title="Resting Heart Rate" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.resting_hr != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.resting_hr }))} label="RHR" unit="bpm" color="#f43f5e" decimals={0} lowerIsBetter />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.resting_hr }))} label="RHR" unit="bpm" color="#f43f5e" decimals={0} lowerIsBetter />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Wind size={16} className="text-teal-400" />} title="Respiratory Rate" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.respiratory_rate != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.respiratory_rate }))} label="Resp Rate" unit="rpm" color="#2dd4bf" decimals={1} />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp Rate" unit="rpm" color="#2dd4bf" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Activity size={16} className="text-orange-400" />} title="Skin Temperature" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.skin_temp_c != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.skin_temp_c }))} label="Skin Temp" unit="°C" color="#fb923c" decimals={2} />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.skin_temp_c }))} label="Skin Temp" unit="°C" color="#fb923c" decimals={2} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Droplets size={16} className="text-blue-400" />} title="Blood Oxygen" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.spo2 != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.spo2 }))} label="SpO₂" unit="%" color="#60a5fa" decimals={1} />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.spo2 }))} label="SpO₂" unit="%" color="#60a5fa" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Moon size={16} className="text-indigo-400" />} title="Sleep Duration" badge={<span className="text-[10px] text-white/20">{rangeData.filter(d => d.sleep_hours != null).length} d</span>} />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.sleep_hours }))} label="Sleep" unit="h" color="#818cf8" decimals={2} />
+          <BaselineLineChart switchMarker={switchMarker} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_hours }))} label="Sleep" unit="h" color="#818cf8" decimals={2} />
         </GlassCard>
       </div>
 
@@ -2085,8 +2096,8 @@ function SleepTab({ data, rangeData, days }: { data: WhoopData; rangeData: Daily
         </GlassCard>
         <GlassCard className="lg:col-span-2">
           <CardHeader icon={<Activity size={16} className="text-violet-400" />} title="Sleep Performance" />
-          <ColorBarChart
-            data={rangeData.map(d => ({ date: d.date, value: d.sleep_performance }))}
+          <ColorBarChart switchMarker={data.sourceSwitch}
+            data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_performance }))}
             colorFn={(v) => v >= 90 ? '#22c55e' : v >= 70 ? '#eab308' : '#ef4444'}
             unit="%"
             yMin={0}
@@ -2136,11 +2147,11 @@ function SleepTab({ data, rangeData, days }: { data: WhoopData; rangeData: Daily
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <GlassCard>
           <CardHeader icon={<Wind size={16} className="text-teal-400" />} title="Respiratory Rate" />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.respiratory_rate }))} label="Resp" unit="rpm" color="#2dd4bf" decimals={1} />
+          <BaselineLineChart switchMarker={data.sourceSwitch} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.respiratory_rate }))} label="Resp" unit="rpm" color="#2dd4bf" decimals={1} />
         </GlassCard>
         <GlassCard>
           <CardHeader icon={<Activity size={16} className="text-emerald-400" />} title="Sleep Efficiency" />
-          <BaselineLineChart data={rangeData.map(d => ({ date: d.date, value: d.sleep_efficiency }))} label="Efficiency" unit="%" color="#34d399" decimals={1} />
+          <BaselineLineChart switchMarker={data.sourceSwitch} data={rangeData.map(d => ({ date: d.date, source: d.primary_source, value: d.sleep_efficiency }))} label="Efficiency" unit="%" color="#34d399" decimals={1} />
         </GlassCard>
       </div>
 
@@ -2355,7 +2366,7 @@ function HealthContent() {
 
       {/* ───────── TRENDS ───────── */}
       {activeTab === 'trends' && (
-        <TrendsTab rangeData={rangeData} days={days} />
+        <TrendsTab rangeData={rangeData} days={days} switchMarker={data.sourceSwitch} />
       )}
 
       {/* ───────── SLEEP ───────── */}

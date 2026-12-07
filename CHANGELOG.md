@@ -7,6 +7,30 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **OpenStrap Edge adapter** (`openstrap`, experimental, fixtures only):
+  ingests Edge CSV exports (daily, workouts, sleep, metrics) and
+  plaintext auto-backups (`.db` / `.db.gz`) from a watch folder.
+- **Switch-date merge**: after leaving WHOOP, the dashboard takes scores
+  from WHOOP up to the last scored recovery and from OpenStrap after it,
+  with a "WHOOP → OpenStrap" chart marker and per-point source tooltips.
+  A 3-day sync-lag guard keeps the marker from flickering: the switch
+  only appears once WHOOP has been silent for at least 3 days while
+  another source kept scoring. Bedtime/waketime and respiratory rate
+  continue from OpenStrap after the switch.
+- **Guide** [WHOOP → OpenStrap](docs/guides/whoop-to-openstrap.md),
+  including the WHOOP 5.0/MG firmware 50.43+ token caveat.
+
+### Changed
+
+- **Behaviour change for multi-source users:** score fields (recovery,
+  strain, sleep) are no longer filled from other sources. For example,
+  Apple Health HRV no longer fills a missing WHOOP day. Steps and
+  calories still fill from any source. History from a source used
+  before WHOOP (for example Oura) keeps its own scores for the days
+  before the first scored WHOOP recovery.
+
 ## [0.6.0] — 2026-12-07
 
 ### Added

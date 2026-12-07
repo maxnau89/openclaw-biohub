@@ -21,6 +21,7 @@ from adapters.base import BiometricAdapter
 from adapters.fitbit.sync import FitbitAdapter
 from adapters.garmin.sync import GarminAdapter
 from adapters.libre.sync import LibreAdapter
+from adapters.openstrap.sync import OpenStrapAdapter
 from adapters.oura.sync import OuraAdapter
 from adapters.whoop.sync import WhoopAdapter
 
@@ -33,6 +34,7 @@ _ADAPTER_CLASSES: list[Type[BiometricAdapter]] = [
     AppleHealthAdapter,
     GarminAdapter,
     LibreAdapter,
+    OpenStrapAdapter,
 ]
 
 ADAPTERS: dict[str, Type[BiometricAdapter]] = {

@@ -102,7 +102,7 @@ def test_source_all_health_db_has_both_sources(fresh_home):
         rows = conn.execute(
             "SELECT source, COUNT(*) FROM daily_metrics GROUP BY source ORDER BY source"
         ).fetchall()
-    assert rows == [("oura", 90), ("whoop", 90)]
+    assert rows == [("openstrap", 37), ("oura", 90), ("whoop", 90)]
 
 
 def test_source_all_dashboard_query_returns_multiple_sources_per_date(fresh_home):

@@ -1,10 +1,12 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
-import { WHOOP_DB, HEALTH_DB as MC_DB } from '@/lib/paths';
+import { WHOOP_DB, HEALTH_DB as MC_DB, OPENSTRAP_DB } from '@/lib/paths';
+import { recoveryFromDaily, workoutsFromOpenStrap, sleepFromOpenStrap, type OsWorkout, type OsSleepSeg, type OsDailyResp } from '@/lib/openstrap-fallback';
+import { findSwitch, mergeDaily, applyWhoopRawEnrichment, summarizeDaily, type SourceSwitch } from '@/lib/source-merge';
 
 // ─── Types ───────────────────────────────────────────────────────
 
-interface RecoveryRow {
+export interface RecoveryRow {
   cycle_id: number;
   created_at: string;
   score_state: string;
@@ -38,7 +40,7 @@ interface SleepRow {
   disturbance_count?: number | null;
 }
 
-interface WorkoutRow {
+export interface WorkoutRow {
   id: string;
   created_at: string;
   start_time?: string | null;
@@ -71,6 +73,7 @@ export interface CycleRow {
 
 export interface DailyRow {
   date: string;
+  primary_source?: string;
   recovery_score: number | null;
   hrv_ms: number | null;
   resting_hr: number | null;
@@ -181,6 +184,7 @@ export interface WhoopData {
   workouts: WorkoutRow[];
   cycles: CycleRow[];
   daily: DailyRow[];
+  sourceSwitch: SourceSwitch | null;
   bloodPanels: BloodPanel[];
   stats: {
     avgRecovery: number | null;
@@ -207,7 +211,7 @@ function openDb(path: string, readonly = true): Database.Database | null {
 
 export function getWhoopData(): WhoopData {
   const empty: WhoopData = {
-    profile: null, recovery: [], sleep: [], workouts: [], cycles: [], daily: [], bloodPanels: [],
+    profile: null, recovery: [], sleep: [], workouts: [], cycles: [], daily: [], sourceSwitch: null, bloodPanels: [],
     stats: { avgRecovery: null, avgHRV: null, avgRestingHR: null, avgSleepPerformance: null, avgSleepHours: null, avgDayStrain: null, totalWorkouts: 0, totalDays: 0, dateRange: null },
   };
 
@@ -290,6 +294,7 @@ export function getWhoopData(): WhoopData {
 
   // ─── Mission Control DB (daily aggregates, blood panels) ───
   let daily: DailyRow[] = [];
+  let sourceSwitch: SourceSwitch | null = null;
   let bloodPanels: BloodPanel[] = [];
   const mcDb = openDb(MC_DB);
 
@@ -298,26 +303,12 @@ export function getWhoopData(): WhoopData {
       const tables = (mcDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as any[]).map(t => t.name);
 
       if (tables.includes('daily_metrics')) {
-        // daily_metrics is source-agnostic and can hold MORE THAN ONE row per
-        // date (e.g. a WHOOP row + an Apple Health row for the same day). The
-        // charts assume one row per date, so merge here: WHOOP first, then fill
-        // any remaining nulls from the other sources. Without this, overlapping
-        // dates produce duplicate points with null sleep metrics — gaps in the
-        // Sleep Performance bars and a broken Sleep Efficiency line.
-        const rows = mcDb.prepare(
-          "SELECT * FROM daily_metrics ORDER BY date DESC, (source = 'whoop') DESC"
-        ).all() as DailyRow[];
-        const byDate = new Map<string, DailyRow>();
-        for (const r of rows) {
-          const existing = byDate.get(r.date);
-          if (!existing) { byDate.set(r.date, { ...r }); continue; }
-          const dst = existing as unknown as Record<string, unknown>;
-          const srcRow = r as unknown as Record<string, unknown>;
-          for (const k of Object.keys(srcRow)) {
-            if (dst[k] == null && srcRow[k] != null) dst[k] = srcRow[k];
-          }
-        }
-        daily = Array.from(byDate.values());
+        // daily_metrics is source-agnostic and can hold several rows per date.
+        // Scores come from one source per side of a single switch date (see
+        // source-merge.ts); steps/calories/active minutes fill across sources.
+        const rows = mcDb.prepare('SELECT * FROM daily_metrics').all() as (DailyRow & { source: string })[];
+        sourceSwitch = findSwitch(rows);
+        daily = mergeDaily(rows, sourceSwitch) as DailyRow[];
       }
 
       if (tables.includes('blood_panels')) {
@@ -337,48 +328,40 @@ export function getWhoopData(): WhoopData {
   }
 
   // ─── Enrich daily rows with raw-DB fields ───────
-  for (const d of daily) {
-    const s = sleepByDate.get(d.date);
-    if (s) {
-      d.awake_hours = s.total_awake_time_milli != null ? s.total_awake_time_milli / 3600000 : null;
-      d.sleep_consistency = s.sleep_consistency_percentage ?? null;
-      d.respiratory_rate = s.respiratory_rate ?? null;
-      d.sleep_cycle_count = s.sleep_cycle_count ?? null;
-      d.disturbance_count = s.disturbance_count ?? null;
-      d.sleep_baseline_hours = s.baseline_milli != null ? s.baseline_milli / 3600000 : null;
-      d.sleep_debt_hours = s.need_from_sleep_debt_milli != null ? s.need_from_sleep_debt_milli / 3600000 : null;
-      d.sleep_strain_need_hours = s.need_from_recent_strain_milli != null ? s.need_from_recent_strain_milli / 3600000 : null;
-      d.bedtime = s.start_time ?? null;
-      d.waketime = s.end_time ?? null;
-    }
-    const c = cyclesByDate.get(d.date);
-    if (c && c.strain != null && (d.day_strain == null || d.day_strain < 0.1)) {
-      d.day_strain = c.strain;
+  applyWhoopRawEnrichment(daily, sleepByDate, cyclesByDate);
+
+  // ─── Continue WHOOP-raw-bound data from OpenStrap (skipped if no raw DB) ───
+  const osDb = openDb(OPENSTRAP_DB);
+  if (osDb) {
+    // Bedtime/waketime + respiratory rate on OpenStrap-scored rows.
+    try {
+      const osSleep = osDb.prepare('SELECT date, start_ts, end_ts FROM os_sleep').all() as OsSleepSeg[];
+      const osResp = osDb.prepare('SELECT date, resp_rate FROM os_daily').all() as OsDailyResp[];
+      sleepFromOpenStrap(daily, osSleep, osResp);
+    } catch (e) {
+      console.error('[whoop] Error reading OpenStrap sleep:', e);
     }
   }
+  if (sourceSwitch) {
+    recovery = [...recoveryFromDaily(daily, sourceSwitch), ...recovery];
+    if (osDb) {
+      try {
+        const osRows = osDb.prepare(
+          `SELECT start_ts, end_ts, type, strain, calories, max_hr, zone_min_json
+           FROM os_workouts WHERE local_date >= ? ORDER BY start_ts DESC`
+        ).all(sourceSwitch.date) as OsWorkout[];
+        workouts = [...workoutsFromOpenStrap(osRows), ...workouts];
+      } catch (e) {
+        console.error('[whoop] Error reading OpenStrap workouts:', e);
+      }
+    }
+  }
+  if (osDb) { try { osDb.close(); } catch {} }
 
   // ─── Compute stats from daily data (larger dataset) ───
-  const source = daily.length > 0 ? daily : [];
-  const scored = source.filter(d => d.recovery_score != null);
-  const avgRecovery = scored.length ? Math.round(scored.reduce((s, d) => s + d.recovery_score!, 0) / scored.length) : (recovery.length ? Math.round(recovery.filter(r => r.recovery_score != null).reduce((s, r) => s + r.recovery_score!, 0) / recovery.filter(r => r.recovery_score != null).length) : null);
-
-  const hrvData = source.filter(d => d.hrv_ms != null);
-  const avgHRV = hrvData.length ? Math.round(hrvData.reduce((s, d) => s + d.hrv_ms!, 0) / hrvData.length * 10) / 10 : null;
-
-  const hrData = source.filter(d => d.resting_hr != null);
-  const avgRestingHR = hrData.length ? Math.round(hrData.reduce((s, d) => s + d.resting_hr!, 0) / hrData.length) : null;
-
-  const sleepPerf = source.filter(d => d.sleep_performance != null);
-  const avgSleepPerformance = sleepPerf.length ? Math.round(sleepPerf.reduce((s, d) => s + d.sleep_performance!, 0) / sleepPerf.length) : null;
-
-  const sleepH = source.filter(d => d.sleep_hours != null);
-  const avgSleepHours = sleepH.length ? Math.round(sleepH.reduce((s, d) => s + d.sleep_hours!, 0) / sleepH.length * 10) / 10 : null;
-
-  const strainData = source.filter(d => d.day_strain != null && d.day_strain > 0);
-  const avgDayStrain = strainData.length ? Math.round(strainData.reduce((s, d) => s + d.day_strain!, 0) / strainData.length * 10) / 10 : null;
-
-  const dates = source.map(d => d.date).sort();
-  const dateRange = dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null;
+  // Averages: current source only; dateRange: all merged days.
+  const { avgRecovery, avgHRV, avgRestingHR, avgSleepPerformance, avgSleepHours, avgDayStrain, dateRange } =
+    summarizeDaily(daily, sourceSwitch, recovery);
 
   return {
     profile,
@@ -387,6 +370,7 @@ export function getWhoopData(): WhoopData {
     workouts,
     cycles,
     daily,
+    sourceSwitch,
     bloodPanels,
     stats: {
       avgRecovery,

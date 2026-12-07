@@ -100,8 +100,9 @@ python3 fixtures/seed.py --source all` then `npm run dev` to reproduce.)
 | `fitbit` | Fitbit | OAuth 2.0 + localhost callback | stable | ❌ fixtures only |
 | `apple-health` | Apple Health | File watch (no API) | stable | ❌ fixtures only |
 | `garmin` | Garmin Connect | username + password (via `garth`) | **EXPERIMENTAL** | ❌ fixtures only |
+| `openstrap` | OpenStrap Edge (leaving WHOOP? see the [switching guide](docs/guides/whoop-to-openstrap.md)) | File watch (no API) | **EXPERIMENTAL** | ❌ fixtures only |
 
-All five adapters write to source-specific raw SQLite databases and roll
+All adapters write to source-specific raw SQLite databases and roll
 up into a source-agnostic `daily_metrics` table that the dashboard and
 agent query. Adding another (Polar, Withings, Whoop+CGM, …) is a matter
 of dropping a new folder into `pipeline/adapters/` and registering it in
@@ -229,7 +230,8 @@ openclaw-biohub/
 │   │   ├── oura/                 # Oura adapter
 │   │   ├── fitbit/               # Fitbit adapter
 │   │   ├── apple_health/         # Apple Health adapter
-│   │   └── garmin/               # Garmin adapter (EXPERIMENTAL)
+│   │   ├── garmin/               # Garmin adapter (EXPERIMENTAL)
+│   │   └── openstrap/            # OpenStrap Edge adapter (EXPERIMENTAL)
 │   ├── whoop_pattern_engine.py   # ML analytics over whoop_raw.db
 │   ├── parse_blood_panel.py      # lab PDF parser
 │   ├── blood_marker_analytics.py
