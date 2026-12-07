@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Hormone & fat distribution simulator · biohub</title>
+<style>
+  :root{
+    --bg:#070b16; --panel:#0d1424; --card:#111a2e; --line:#1d2840; --txt:#d7deef; --mut:#8a96b2;
+    --pink:#ff3d7f; --cyan:#22d3ee; --amber:#f59e0b; --green:#34d399; --blue:#60a5fa;
+    --mono:ui-monospace,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 Inter,system-ui,sans-serif}
+  header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+  header h1{font-size:15px;margin:0;letter-spacing:.03em}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .seg button{background:var(--card);color:var(--mut);border:0;padding:7px 14px;font:600 12px Inter,system-ui,sans-serif;cursor:pointer}
+  .seg button.on{color:#fff;background:#1b2742}
+  .profiles{display:flex;flex-wrap:wrap;gap:6px}
+  .pf{font:600 12px Inter,system-ui,sans-serif;padding:6px 10px;border-radius:8px;background:var(--card);color:var(--txt);border:1px solid var(--line);cursor:pointer}
+  .pf.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .grid{display:grid;grid-template-columns:320px 1fr 330px;gap:16px;padding:16px 18px}
+  @media(max-width:1100px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .ptitle{font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;margin-bottom:12px;color:var(--mut)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+  .sh{display:flex;justify-content:space-between;align-items:baseline}
+  .sh b{font-size:14px}
+  .val{font:700 18px var(--mono)}
+  .unit{color:var(--mut);font-size:11px;margin-left:4px}
+  .alt{color:var(--mut);font:11px var(--mono)}
+  input[type=range]{width:100%;margin:10px 0 4px;accent-color:var(--accent);touch-action:none;height:22px}
+  .desc{color:var(--mut);font-size:12px}
+  svg{width:100%;height:auto;max-height:520px;display:block}
+  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+  .kpi .v{font:700 18px var(--mono)}
+  .kpi .l{font-size:10px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+  .kpi .s{font-size:11px;color:var(--mut)}
+  .badge{display:inline-block;font:600 12px Inter,system-ui,sans-serif;padding:5px 10px;border-radius:8px;border:1px solid var(--accent);color:var(--accent);margin-bottom:8px}
+  .note{font-size:12.5px;color:var(--txt)}
+  .bar{height:8px;border-radius:5px;background:#1f2a44;overflow:hidden;margin-top:6px}
+  .bar i{display:block;height:100%;background:var(--accent)}
+  .row{display:flex;justify-content:space-between;font-size:12.5px;margin-top:8px}
+  .disclaimer{margin:0 18px 18px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;color:var(--mut);font-size:12px}
+  .disclaimer a{color:var(--blue)}
+  @media(max-width:760px){
+    header{padding:10px 12px}
+    .grid{padding:10px;gap:10px}
+    .grid>div:nth-child(2){order:-1}
+    svg{max-height:38vh}
+    .kpi .v{font-size:16px}
+    .kpis{grid-template-columns:1fr 1fr}
+    .kpis .kpi:last-child{grid-column:1 / -1}
+    header h1 .alt{display:block}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hormones &amp; fat distribution <span class="alt">illustrative model</span></h1>
+  <div class="seg" id="sexSeg"><button data-sex="f">Female</button><button data-sex="m">Male</button></div>
+  <div class="profiles" id="profiles"></div>
+</header>
+
+<div class="grid">
+  <div class="panel" id="controls">
+    <div class="ptitle">Inputs</div>
+    <div id="sliders"></div>
+    <button class="pf" id="reset" style="width:100%">Reset</button>
+  </div>
+
+  <div class="panel">
+    <div class="ptitle">Silhouette at the same body-fat percentage</div>
+    <svg id="body" viewBox="0 0 300 520" aria-label="silhouette"></svg>
+    <div class="kpis">
+      <div class="kpi"><div class="l">Waist : hip</div><div class="v" id="whr">–</div><div class="s" id="whrS"></div></div>
+      <div class="kpi"><div class="l">Abdominal share</div><div class="v" id="andr">–</div><div class="s">of the fat above baseline</div></div>
+      <div class="kpi"><div class="l" id="k3l">–</div><div class="v" id="k3">–</div><div class="s" id="k3s"></div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="ptitle">Reading</div>
+    <div class="card"><span class="badge" id="badge">–</span><div class="note" id="note"></div></div>
+    <div class="card" id="drivers"></div>
+    <div class="card">
+      <div class="desc">Estimated circumferences (model, not a measurement)</div>
+      <div class="row"><span id="topLab">Bust</span><b id="cTop">–</b></div>
+      <div class="row"><span>Waist</span><b id="cW">–</b></div>
+      <div class="row"><span>Hip</span><b id="cH">–</b></div>
+      <div class="row"><span>Thigh</span><b id="cT">–</b></div>
+    </div>
+  </div>
+</div>
+
+<div class="disclaimer">
+  <b>What this is:</b> an illustrative model of the <i>direction</i> in which sex hormones shift where body fat is stored, at a fixed body-fat percentage.
+  The coefficients are hand-set to reproduce effects reported in the studies below; they are not fitted to individual data and do not predict your measurements. Not medical advice.
+  Directions encoded: low estradiol shifts fat toward the abdomen in women around menopause (<a href="https://doi.org/10.1172/jci.insight.124865" target="_blank" rel="noopener">Greendale et al., JCI Insight 2019</a>);
+  in men, lean mass and muscle depend mainly on testosterone, while fat gain is driven mainly by estradiol deficiency (<a href="https://doi.org/10.1056/NEJMoa1206168" target="_blank" rel="noopener">Finkelstein et al., NEJM 2013</a>).
+  The 3 ng/mL progesterone threshold for a likely ovulation and the 300 ng/dL testosterone threshold are common clinical reference points, not diagnoses.
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const hill = (x, k, n) => Math.pow(x, n) / (Math.pow(k, n) + Math.pow(x, n));
+const fmt = (x, d = 1) => x.toFixed(d);
+
+// ---- Inputs per sex: id, label, unit, min, max, step, colour, SI conversion ----
+const CFG = {
+  f: {
+    accent: '#ff3d7f',
+    sliders: [
+      {id: 'e2',  label: 'Estradiol (E2)',   unit: 'pg/mL', min: 5,   max: 400, step: 1,   si: v => `${Math.round(v * 3.671)} pmol/L`},
+      {id: 'p4',  label: 'Progesterone (P4)', unit: 'ng/mL', min: 0.1, max: 25,  step: 0.1, si: v => `${fmt(v * 3.18)} nmol/L`},
+      {id: 'bf',  label: 'Body fat',          unit: '%',     min: 14,  max: 40,  step: 0.5, si: () => ''},
+    ],
+    profiles: {
+      'Early follicular': {e2: 50,  p4: 0.5,  bf: 25},
+      'Late follicular':  {e2: 220, p4: 0.8,  bf: 25},
+      'Mid-luteal':       {e2: 150, p4: 13,   bf: 25},
+      'Postmenopausal':   {e2: 10,  p4: 0.2,  bf: 28},
+    },
+    def: 'Early follicular',
+  },
+  m: {
+    accent: '#60a5fa',
+    sliders: [
+      {id: 't',   label: 'Testosterone (total)', unit: 'ng/mL', min: 0.5, max: 12, step: 0.1, si: v => `${Math.round(v * 100)} ng/dL · ${fmt(v * 3.467)} nmol/L`},
+      {id: 'e2',  label: 'Estradiol (E2)',       unit: 'pg/mL', min: 3,   max: 80, step: 1,   si: v => `${Math.round(v * 3.671)} pmol/L`},
+      {id: 'bf',  label: 'Body fat',             unit: '%',     min: 8,   max: 35, step: 0.5, si: () => ''},
+    ],
+    profiles: {
+      'Typical adult':   {t: 5.5, e2: 25, bf: 18},
+      'Low T':           {t: 2.0, e2: 14, bf: 18},
+      'Low E2 (normal T)': {t: 5.5, e2: 6, bf: 18},
+      'High E2':         {t: 5.0, e2: 60, bf: 18},
+    },
+    def: 'Typical adult',
+  },
+};
+
+// ---- Model. Each term is a hand-set direction, see the disclaimer. ----
+// Reference build at the reference body fat (cm): illustrative averages, not norms.
+const REF = {
+  f: {bf: 25, top: 92, waist: 72, hip: 100, thigh: 57, aRef: 0.30},
+  m: {bf: 18, top: 100, waist: 84, hip: 97, thigh: 55, aRef: 0.55},
+};
+
+function model(sex, v){
+  const r = REF[sex], dbf = v.bf - r.bf;
+  let a, lean = 1, e2Def, tDef = 0;
+  if (sex === 'f'){
+    e2Def = 1 - hill(v.e2, 25, 3);            // ~0 across the cycle, →1 in the postmenopausal range
+    a = clamp(r.aRef + 0.30 * e2Def, 0.05, 0.95);
+  } else {
+    e2Def = 1 - hill(v.e2, 10, 3);            // fat gain mainly with E2 deficiency (Finkelstein 2013)
+    tDef  = 1 - hill(v.t, 2.5, 4);            // lean-mass loss mainly with low T (Finkelstein 2013)
+    lean  = 1 - 0.06 * tDef;                  // relative lean-mass tendency, illustrative magnitude
+    a = clamp(r.aRef + 0.15 * e2Def + 0.10 * tDef, 0.05, 0.95);
+  }
+  // Fat above the reference splits between abdomen (a) and hips/thighs (1-a);
+  // at the reference body fat, a shift in a still moves some fat between depots.
+  const shift = a - r.aRef;
+  const waist = r.waist + dbf * (0.5 + 1.5 * a) + 12 * shift;
+  const hip   = r.hip   + dbf * (0.5 + 1.1 * (1 - a)) - 6 * shift;
+  const thigh = r.thigh + dbf * 0.55 * (1 - a) - 3 * shift - (sex === 'm' ? 4 * tDef : 0);
+  const top   = r.top   + dbf * 0.55 - (sex === 'm' ? 5 * tDef : 0);
+  return {a, lean, e2Def, tDef, waist, hip, thigh, top, whr: waist / hip};
+}
+
+function reading(sex, v, m){
+  if (sex === 'f'){
+    if (v.e2 < 20 && v.p4 < 0.5) return ['Low-estradiol range', '#f59e0b',
+      'Estradiol in the postmenopausal range. Around menopause, fat gain speeds up and lean mass declines, and more of the fat lands on the abdomen. The model shifts the extra fat toward the waist.'];
+    if (v.p4 >= 3) return ['Luteal phase (ovulation likely)', '#22d3ee',
+      'Progesterone at or above about 3 ng/mL usually means ovulation has occurred. Body-fat distribution does not change within a cycle, but water and scale weight often rise toward the end of the cycle. Compare weight and waist within the same phase.'];
+    if (v.e2 >= 150) return ['Late follicular / pre-ovulatory', '#ff3d7f',
+      'High estradiol with low progesterone, typical of the days before ovulation. Within the normal cycle range the model keeps the fat distribution unchanged.'];
+    return ['Follicular phase', '#ff3d7f',
+      'Estradiol and progesterone in the follicular range. This is the most comparable phase for tracking weight and circumferences over time.'];
+  }
+  if (v.e2 < 10) return ['Low estradiol', '#f59e0b',
+    'In men, estradiol comes mostly from testosterone via aromatase. In the Finkelstein study, blocking it increased body fat even when testosterone was normal. The model moves extra fat toward the abdomen.'];
+  if (v.t < 3) return ['Testosterone below 300 ng/dL', '#f59e0b',
+    'Below a common lab cutoff. In the Finkelstein study, lean mass and thigh muscle fell at low testosterone doses. The model shrinks muscle-driven circumferences and shifts fat toward the abdomen.'];
+  if (v.e2 > 50) return ['High estradiol', '#22d3ee',
+    'Estradiol above the usual male range. Breast tissue responds to estradiol relative to testosterone; there is no validated ratio cutoff, so the model only reports the ratio.'];
+  return ['Typical adult range', '#60a5fa',
+    'Testosterone and estradiol in the usual adult range. Here body-fat percentage, not the hormones, dominates the silhouette.'];
+}
+
+// ---- Silhouette ----
+function spline(pts){
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 0; i < pts.length - 1; i++){
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    d += ` C${p1[0] + (p2[0] - p0[0]) / 6},${p1[1] + (p2[1] - p0[1]) / 6} ${p2[0] - (p3[0] - p1[0]) / 6},${p2[1] - (p3[1] - p1[1]) / 6} ${p2[0]},${p2[1]}`;
+  }
+  return d;
+}
+function draw(sex, m){
+  const cx = 150, half = c => c / (2 * Math.PI) * 3.0 * 1.55;
+  const C = half(m.top), W = half(m.waist), H = half(m.hip), T = half(m.thigh) * 0.62;
+  const sh = sex === 'm' ? 72 * (0.94 + 0.06 * m.lean) : 50;   // shoulder half-width
+  const yC = 168, yW = 228, yH = 285;
+  const thighOuter = H * 0.93, thighInner = Math.max(2, thighOuter - 2 * T);
+  const neck = sex === 'm' ? [[13, 95], [26, 104], [sh * 0.88, 112], [sh, 126]] : [[12, 93], [30, 108], [sh, 124]];
+  const outer = [...neck, [C * (sex === 'm' ? 0.98 : 0.92), yC - 18], [C, yC], [W * 1.05, yC + 30], [W, yW],
+                 [(W + H) / 2 * 1.02, yW + 28], [H, yH], [thighOuter, 322], [thighOuter * 0.78, 375], [23, 412], [21, 452], [13, 500], [15, 512]];
+  const inner = [[4, 512], [4, 500], [5, 452], [5, 412], [Math.max(4, thighInner * 0.8), 370], [thighInner, 325], [0, 300]];
+  const R = outer.concat(inner).map(([x, y]) => [cx + x, y]);
+  const L = R.slice().reverse().map(([x, y]) => [2 * cx - x, y]);
+  const d = spline(R) + ' ' + spline(L).replace(/^M/, 'L') + ' Z';
+  const acc = CFG[sex].accent;
+  const line = (y, w, lab) => `<line x1="${cx - w - 6}" y1="${y}" x2="${cx + w + 6}" y2="${y}" stroke="#7d89a6" stroke-dasharray="3 3"/>
+    <text x="${cx + w + 10}" y="${y + 3}" fill="#aab4cc" font-size="11" font-family="monospace">${lab}</text>`;
+  $('body').innerHTML = `
+    <defs>
+      <radialGradient id="gA"><stop offset="0" stop-color="#f59e0b" stop-opacity=".85"/><stop offset="1" stop-color="#f59e0b" stop-opacity="0"/></radialGradient>
+      <radialGradient id="gG"><stop offset="0" stop-color="${acc}" stop-opacity=".75"/><stop offset="1" stop-color="${acc}" stop-opacity="0"/></radialGradient>
+      <clipPath id="clip"><path d="${d}"/></clipPath>
+    </defs>
+    <ellipse cx="${cx}" cy="66" rx="22" ry="29" fill="none" stroke="#e8ecf6" stroke-width="1.3"/>
+    <g clip-path="url(#clip)">
+      <ellipse cx="${cx}" cy="${yW + 14}" rx="${W * 0.8}" ry="32" fill="url(#gA)" opacity="${0.15 + 0.85 * m.a}"/>
+      <ellipse cx="${cx - H * 0.62}" cy="${yH + 10}" rx="${H * 0.45}" ry="40" fill="url(#gG)" opacity="${0.15 + 0.85 * (1 - m.a)}"/>
+      <ellipse cx="${cx + H * 0.62}" cy="${yH + 10}" rx="${H * 0.45}" ry="40" fill="url(#gG)" opacity="${0.15 + 0.85 * (1 - m.a)}"/>
+    </g>
+    <path d="${d}" fill="none" stroke="#e8ecf6" stroke-width="1.3" stroke-linejoin="round"/>
+    ${line(yC, C, sex === 'm' ? 'chest' : 'bust')}${line(yW, W, 'waist')}${line(yH, H, 'hip')}
+    <text x="8" y="14" fill="#f59e0b" font-size="10" font-family="monospace">■ abdominal</text>
+    <text x="8" y="28" fill="${acc}" font-size="10" font-family="monospace">■ hips / thighs</text>`;
+}
+
+// ---- UI ----
+let sex = new URLSearchParams(location.search).get('sex') === 'm' ? 'm' : 'f';
+let vals = {};
+
+function build(){
+  const c = CFG[sex];
+  document.documentElement.style.setProperty('--accent', c.accent);
+  document.querySelectorAll('#sexSeg button').forEach(b => b.classList.toggle('on', b.dataset.sex === sex));
+  $('sliders').innerHTML = c.sliders.map(s => `
+    <div class="card">
+      <div class="sh"><b>${s.label}</b><span><span class="val" id="${s.id}v"></span><span class="unit">${s.unit}</span></span></div>
+      <input type="range" id="${s.id}" min="${s.min}" max="${s.max}" step="${s.step}">
+      <div class="alt" id="${s.id}si"></div>
+    </div>`).join('');
+  $('profiles').innerHTML = Object.keys(c.profiles).map(k => `<button class="pf" data-p="${k}">${k}</button>`).join('');
+  document.querySelectorAll('.pf[data-p]').forEach(b => b.onclick = () => setProfile(b.dataset.p));
+  c.sliders.forEach(s => {
+    const inp = $(s.id);
+    inp.addEventListener('input', () => { vals[s.id] = +inp.value; markProfile(null); update(); });
+    // Touch: drag anywhere on the track without the page scrolling (iOS)
+    inp.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'touch') return;
+      e.preventDefault(); inp.setPointerCapture(e.pointerId);
+      const setFrom = ev => {
+        const r = inp.getBoundingClientRect();
+        const v = s.min + clamp((ev.clientX - r.left) / r.width, 0, 1) * (s.max - s.min);
+        inp.value = Math.round(v / s.step) * s.step; inp.dispatchEvent(new Event('input'));
+      };
+      setFrom(e);
+      const move = ev => setFrom(ev), up = () => { inp.removeEventListener('pointermove', move); inp.removeEventListener('pointerup', up); };
+      inp.addEventListener('pointermove', move); inp.addEventListener('pointerup', up);
+    });
+  });
+  setProfile(c.def);
+}
+function markProfile(k){ document.querySelectorAll('.pf[data-p]').forEach(b => b.classList.toggle('on', b.dataset.p === k)); }
+function setProfile(k){
+  vals = {...CFG[sex].profiles[k]};
+  CFG[sex].sliders.forEach(s => { $(s.id).value = vals[s.id]; });
+  markProfile(k); update();
+}
+function update(){
+  const c = CFG[sex];
+  c.sliders.forEach(s => {
+    $(s.id + 'v').textContent = s.step < 1 ? fmt(vals[s.id]) : vals[s.id];
+    $(s.id + 'si').textContent = s.si(vals[s.id]);
+  });
+  const m = model(sex, vals);
+  const [badge, col, note] = reading(sex, vals, m);
+  $('badge').textContent = badge; $('badge').style.color = col; $('badge').style.borderColor = col;
+  $('note').textContent = note;
+  $('whr').textContent = fmt(m.whr, 2);
+  const cut = sex === 'f' ? 0.85 : 0.90;          // WHO waist-hip cut-offs for abdominal obesity
+  $('whrS').textContent = m.whr >= cut ? `≥ ${cut} (WHO cut-off)` : `< ${cut} (WHO cut-off)`;
+  $('andr').textContent = Math.round(m.a * 100) + ' %';
+  if (sex === 'f'){
+    $('k3l').textContent = 'P4 : E2'; $('k3').textContent = Math.round(vals.p4 * 1000 / vals.e2) + ' : 1';
+    $('k3s').textContent = 'both in pg/mL';
+  } else {
+    $('k3l').textContent = 'Lean-mass tendency'; $('k3').textContent = m.tDef > 0.15 ? 'lower' : 'kept';
+    $('k3s').innerHTML = `T : E2 =&nbsp;${Math.round(vals.t * 1000 / vals.e2)}&nbsp;:&nbsp;1`;
+  }
+  const bar = (label, x, hint) => `<div class="row"><span>${label}</span><b>${Math.round(x * 100)} %</b></div><div class="bar"><i style="width:${Math.round(x * 100)}%"></i></div><div class="desc">${hint}</div>`;
+  $('drivers').innerHTML = sex === 'f'
+    ? bar('Estradiol deficiency signal', m.e2Def, 'Drives the shift of extra fat toward the abdomen (menopause transition).')
+    : bar('Estradiol deficiency signal', m.e2Def, 'Linked to fat gain in men (Finkelstein 2013).') + bar('Testosterone deficiency signal', m.tDef, 'Linked to lean-mass and muscle loss (Finkelstein 2013).');
+  $('topLab').textContent = sex === 'm' ? 'Chest' : 'Bust';
+  $('cTop').textContent = fmt(m.top) + ' cm'; $('cW').textContent = fmt(m.waist) + ' cm';
+  $('cH').textContent = fmt(m.hip) + ' cm'; $('cT').textContent = fmt(m.thigh) + ' cm';
+  draw(sex, m);
+}
+document.querySelectorAll('#sexSeg button').forEach(b => b.onclick = () => {
+  sex = b.dataset.sex; history.replaceState(null, '', '?sex=' + sex); build();
+});
+$('reset').onclick = () => setProfile(CFG[sex].def);
+build();
+</script>
+</body>
+</html>
