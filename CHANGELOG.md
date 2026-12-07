@@ -7,6 +7,57 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-07
+
+### Added
+
+- **Blood age (PhenoAge)**: a clinical-clock estimate from your own
+  blood panels (`pipeline/blood_age.py`, Levine 2018 PhenoAge). It
+  computes one value per panel, converts German lab units, and reports
+  missing or implausible markers instead of guessing them. It can
+  optionally pool panels taken within 90 days. New `/api/blood-age`
+  endpoint and a **Blood age** card in the Bio Age tab. The wearable
+  score there is now labelled as an estimate. Tests match the published
+  formula to 1e-6 years.
+- **Hormone Sim tab**: an illustrative female/male simulator that shows
+  how hormone levels relate to fat distribution (`?sex=f|m`). The
+  directions come from Greendale 2019 (menopause transition) and
+  Finkelstein 2013 (testosterone vs. estradiol in men). The
+  coefficients are set by hand and labelled illustrative, not fitted.
+  This is not a diagnostic tool.
+- **More blood markers in the panel parser**: ApoB, hsCRP,
+  homocysteine, folate, serum zinc and RDW / RDW-CV labels. hsCRP
+  printed in mg/l without a reference range now parses. New
+  `--panel-date` flag pins the sample date when a report only prints
+  the order date.
+- **Migrating from an existing OpenClaw workspace**:
+  `scripts/migrate_from_openclaw_workspace.py` copies legacy workspace
+  DBs into the biohub layout. That covers body composition, glucose,
+  and blood panels and supplements via `--mission-control`. It also
+  maps legacy `training_blocks` / `interventions` to `tracking_phases`.
+  `--snapshot` reads through SQLite's online-backup API, so a scheduled
+  re-sync never locks a live writer. The schema init is idempotent.
+- **Body-comp chart**: hover tooltip and a weight-line scrubber that
+  shows date and weight, plus more detail on caliper days.
+- **Glucose tab**: time-range selector (90 days / 1 year / 2 years).
+- **Sub-path hosting**: `NEXT_PUBLIC_BASE_PATH` lets the dashboard run
+  under a path such as `/health`.
+
+### Fixed
+
+- **WHOOP token refresh** now sends `scope=offline`, so the refresh
+  token rotates. Before this, each refresh used up the token and you
+  had to sign in again every few days.
+- **Multi-source `daily_metrics`** (for example WHOOP + Apple Health on
+  the same day) are merged by date in the dashboard. WHOOP comes first
+  and other sources fill its gaps. Duplicate points and gaps in the
+  sleep charts are gone.
+- **Apple Health** daily scale weight (`weight_body_mass`) now rolls up
+  into `body_composition`.
+- Glucose API response cache is now keyed by the days window. The
+  Glucose and Bio Age tabs no longer crash on a missing `CardHeader`
+  icon.
+
 ## [0.5.0] — 2026-07-02
 
 ### Added
@@ -295,7 +346,9 @@ wellness-coach persona pack, systemd unit + templated secrets file,
 synthetic fixtures (`fixtures/seed.py`), 15 pytest tests, GitHub
 Actions CI.
 
-[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.1.0...v0.2.0
