@@ -58,8 +58,11 @@ def _extract_text(fp: Path) -> str:
     return fp.read_text(encoding="utf-8", errors="ignore")
 
 
-def ingest_file(conn: sqlite3.Connection, fp: Path) -> tuple[int, int]:
-    """Parse one file → (panel_id, markers). (0, 0) if skipped/duplicate."""
+def ingest_file(conn: sqlite3.Connection, fp: Path, panel_date: str | None = None) -> tuple[int, int]:
+    """Parse one file → (panel_id, markers). (0, 0) if skipped/duplicate.
+
+    `panel_date` overrides the best-effort guess — MVZ reports print the
+    order date before the sample date, so the guess can be off by a day."""
     try:
         mtime = int(fp.stat().st_mtime)
     except OSError:
@@ -81,7 +84,7 @@ def ingest_file(conn: sqlite3.Connection, fp: Path) -> tuple[int, int]:
         conn.commit()
         return 0, 0
 
-    panel_date = _panel_date_from(text, fp)
+    panel_date = panel_date or _panel_date_from(text, fp)
     cur = conn.execute(
         "INSERT INTO blood_panels (panel_date, lab_name, source_filename, raw_text) "
         "VALUES (?,?,?,?)",
@@ -130,11 +133,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Import blood-panel files into health.db")
     ap.add_argument("--watch-dir", help="Folder to scan for PDF/txt lab results")
     ap.add_argument("--file", help="Import a single file")
+    ap.add_argument("--panel-date", help="Sample date YYYY-MM-DD (with --file); overrides the guess")
     args = ap.parse_args()
     if args.file:
         conn = sqlite3.connect(HEALTH_DB)
         conn.executescript(_IMPORT_LOG_DDL)
-        pid, n = ingest_file(conn, Path(args.file).expanduser())
+        pid, n = ingest_file(conn, Path(args.file).expanduser(), args.panel_date)
         conn.close()
         print(json.dumps({"panel_id": pid, "markers": n}))
         return 0
