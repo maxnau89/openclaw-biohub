@@ -20,6 +20,35 @@ IsolationForest anomaly detection, linear-regression recommendations).
 
 > ⚠️ **Not medical advice.** See [DISCLAIMER.md](DISCLAIMER.md).
 
+## New in v0.6
+
+### Biological age: wearable estimate + PhenoAge from your blood panels
+
+The Bio Age tab scores nine wearable markers into a biological-age
+estimate. Below it, a **PhenoAge** clinical clock (Levine 2018) is
+computed from your own blood panels, one value per lab draw.
+
+![Bio Age with PhenoAge](docs/screenshots/10-bio-age.png)
+
+### Hormone Sim: how hormones shift where fat is stored
+
+An illustrative female/male model based on Greendale 2019 and
+Finkelstein 2013. Move estradiol, progesterone, testosterone and body
+fat, and see the silhouette, waist-to-hip ratio and estimated
+circumferences change. It shows directions only and makes no
+predictions.
+
+![Hormone Sim](docs/screenshots/12-hormone-sim.png)
+
+### Glucose / CGM with time ranges
+
+FreeStyle Libre data with mean, GMI, time in range, overnight vs.
+daytime glucose, and a 90-day / 1-year / 2-year selector.
+
+![Glucose](docs/screenshots/11-glucose.png)
+
+All changes are in [CHANGELOG.md](CHANGELOG.md).
+
 <details>
 <summary>More screenshots</summary>
 
