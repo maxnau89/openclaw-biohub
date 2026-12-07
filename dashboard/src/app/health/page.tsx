@@ -537,7 +537,107 @@ function GlucoseTab() {
   );
 }
 
+interface BloodAgeScore {
+  panel_date?: string;
+  inputs: Record<string, number>;
+  missing: string[];
+  implausible: string[];
+  complete: boolean;
+  chronological_age: number | null;
+  pheno_age: number | null;
+  delta_years: number | null;
+  drawn_on?: Record<string, string>;
+  window_days?: number;
+}
+interface BloodAgeData {
+  model?: string;
+  needs_date_of_birth?: boolean;
+  latest: BloodAgeScore | null;
+  combined: BloodAgeScore | null;
+  panels: BloodAgeScore[];
+  caveats: string[];
+  error?: string;
+}
+
 function BioAgeTab() {
+  return (
+    <div className="space-y-4">
+      <WearableBioAge />
+      <BloodAgeCard />
+    </div>
+  );
+}
+
+function BloodAgeCard() {
+  const { data, loading } = useAutoRefresh<BloodAgeData>('/api/blood-age', 300000);
+
+  if (loading && !data) {
+    return <GlassCard className="animate-pulse"><div className="h-16 flex items-center justify-center text-white/20 text-xs">Computing blood age…</div></GlassCard>;
+  }
+  if (!data || data.error) {
+    return <GlassCard><p className="text-sm text-white/40">Blood age unavailable{data?.error ? ` (${data.error})` : ''}.</p></GlassCard>;
+  }
+
+  // Prefer a single complete draw; fall back to the pooled estimate.
+  const shown = data.latest ?? (data.combined?.pheno_age != null ? data.combined : null);
+  const pooled = shown !== null && shown === data.combined;
+  const gap = data.latest ? null : data.combined;
+  const history = data.panels.filter(p => p.pheno_age !== null);
+
+  return (
+    <GlassCard>
+      <CardHeader icon={<Activity size={16} className="text-sky-400" />} title="Blood age · PhenoAge" badge={<span className="text-[10px] text-white/30">Levine et al. 2018 · 9 blood tests</span>} />
+      {shown && shown.pheno_age !== null && shown.delta_years !== null ? (
+        <div className="flex flex-wrap items-end gap-x-8 gap-y-3 mt-3">
+          <div>
+            <div className="text-[10px] uppercase tracking-wide text-white/30">PhenoAge</div>
+            <div className="text-3xl font-bold text-white/90">{shown.pheno_age.toFixed(1)} yr</div>
+            {shown.chronological_age !== null && (
+              <div className="text-xs text-white/40">chronological {shown.chronological_age.toFixed(1)} yr</div>
+            )}
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-wide text-white/30">Delta</div>
+            <div className={`text-3xl font-bold ${shown.delta_years < 0 ? 'text-emerald-400' : shown.delta_years > 0 ? 'text-amber-400' : 'text-white/60'}`}>
+              {shown.delta_years > 0 ? '+' : ''}{shown.delta_years.toFixed(1)} yr
+            </div>
+            <div className="text-xs text-white/40">
+              {pooled ? `pooled from draws within ${shown.window_days} days` : `single draw ${shown.panel_date}`}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 text-sm text-white/50">
+          Not computable yet — no blood panel has all nine PhenoAge markers.
+          {gap && gap.missing.length > 0 && (
+            <div className="mt-2 text-xs text-white/40">
+              Missing within the last {gap.window_days} days: <span className="text-amber-400/80">{gap.missing.join(', ')}</span>
+            </div>
+          )}
+          {data.needs_date_of_birth && (
+            <div className="mt-2 text-xs text-amber-400/80">Also needs a date of birth in the profile.</div>
+          )}
+        </div>
+      )}
+      {history.length > 1 && (
+        <div className="mt-3 text-xs text-white/50 space-y-0.5">
+          {history.map(p => (
+            <div key={p.panel_date} className="flex gap-4 tabular-nums">
+              <span className="w-24 text-white/40">{p.panel_date}</span>
+              <span>{p.pheno_age!.toFixed(1)} yr</span>
+              <span className={p.delta_years! < 0 ? 'text-emerald-400' : 'text-amber-400'}>{p.delta_years! > 0 ? '+' : ''}{p.delta_years!.toFixed(1)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <ul className="mt-3 space-y-1 text-[11px] text-white/25 list-disc pl-4">
+        {data.caveats.map(c => <li key={c}>{c}</li>)}
+      </ul>
+    </GlassCard>
+  );
+}
+
+function WearableBioAge() {
   const { data, loading } = useAutoRefresh<BioAgeData>('/api/physiological-age', 300000);
 
   if (loading && !data) {
@@ -557,7 +657,7 @@ function BioAgeTab() {
       <GlassCard>
         <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
           <div>
-            <div className="text-[10px] uppercase tracking-wide text-white/30">Biological age</div>
+            <div className="text-[10px] uppercase tracking-wide text-white/30" title="Reconstructed from WHOOP's undisclosed model; a directional wellness score, not a measurement">Biological age (estimate)</div>
             <div className="text-3xl font-bold text-white/90">
               {data.physiological_age !== null ? `${data.physiological_age.toFixed(1)} yr` : '—'}
             </div>
