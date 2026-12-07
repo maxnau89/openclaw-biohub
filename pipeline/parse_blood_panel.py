@@ -18,7 +18,7 @@ import sys, re, json
 # Unit patterns (order: longest first to avoid partial matches)
 # ---------------------------------------------------------------------------
 UNITS = [
-    'pg/Ery', '/µl', '/pl', '/nl', 'g/dl', 'ng/ml', 'ng/l', 'mg/dl',
+    'pg/Ery', '/µl', '/pl', '/nl', 'g/dl', 'ng/ml', 'ng/l', 'mg/dl', 'mg/l',
     'mU/l', 'nmol/l', 'µg/l', 'IU/ml', 'µmol/l', 'mmol/l', 'U/l',
     'µg/dl', 'pmol/l', 'ng/dl', 'kU/l', 'pg/ml', 'fl', 'pg', '%',
 ]
@@ -76,8 +76,17 @@ MARKERS = {
     'ldl-cholesterin':                  ('LDL',              'mg/dl'),
     'triglyzeride':                     ('Triglycerides',    'mg/dl'),
     'triglyceride':                     ('Triglycerides',    'mg/dl'),
+    'c-reaktives protein ultrasens.':   ('CRP (hs)',         'mg/l'),
     'c-reaktives protein':              ('CRP (hs)',         'mg/l'),
     'crp':                              ('CRP (hs)',         'mg/l'),
+    'apolipoprotein b':                 ('ApoB',             'mg/dl'),
+    'lipoprotein (a)':                  ('Lp(a)',            'nmol/l'),
+    'homocystein':                      ('Homocysteine',     'µmol/l'),
+    'folsäure':                         ('Folate',           'µg/l'),
+    'zink im serum':                    ('Zinc',             'µg/dl'),
+    'zink':                             ('Zinc',             'µg/dl'),
+    'holotranscobalamin':               ('Holo-TC',          'pmol/l'),
+    'methylmalonsäure':                 ('MMA',              'nmol/l'),
     'harnsäure':                        ('Uric Acid',        'mg/dl'),
     'kalium':                           ('Potassium',        'mmol/l'),
     'natrium':                          ('Sodium',           'mmol/l'),
@@ -110,6 +119,8 @@ MARKERS = {
     'ft3':                              ('Free T3',          'pg/ml'),
     'ft4':                              ('Free T4',          'ng/dl'),
 }
+
+NO_REF_MARKERS = {'CRP (hs)', 'Lp(a)'}
 
 def parse_number(s: str):
     if not s:
@@ -156,13 +167,17 @@ def search_marker(text_lower: str, german_name: str, english_name: str, used_spa
     Returns (result_dict | None), mutates used_spans in-place.
     """
     name_pat = re.escape(german_name)
+    # Markers the lab prints without a ref range (risk-tier text instead) may
+    # match without one; everything else still requires it to avoid
+    # picking up stray numbers from prose.
+    ref_pat = r'(?:\s+(' + REF_RE + r'))?' if english_name in NO_REF_MARKERS else r'\s+(' + REF_RE + r')'
     pattern = re.compile(
         name_pat +
         # optional suffix between name and value — covers:
         #   "=ASAT/AST (IFCC)"  →  GOT=ASAT/AST (IFCC) 28U/l
         #   "(berechnet)"       →  freies Testosteron (berechnet) 41.6ng/l
         #   "(DCCT-Standard.)"  →  HbA1c (DCCT-Standardisierung) 5.1%
-        r'(?:=[^\s(]+)?(?:\s*\([^)]*\))?\s*([+\-]?)([0-9]+(?:[.,][0-9]+)?)(' + UNIT_RE + r')\s+(' + REF_RE + r')',
+        r'(?:=[^\s(]+)?(?:\s*\([^)]*\))?\s*([+\-]?)([0-9]+(?:[.,][0-9]+)?)(' + UNIT_RE + r')' + ref_pat,
         re.IGNORECASE | re.UNICODE
     )
 
@@ -179,7 +194,7 @@ def search_marker(text_lower: str, german_name: str, english_name: str, used_spa
         unit_raw  = m.group(3)
         unit      = UNIT_CANONICAL.get(unit_raw.lower(), unit_raw)  # restore original case
         ref       = m.group(4)
-        ref_low, ref_high = parse_ref(ref)
+        ref_low, ref_high = parse_ref(ref) if ref else (None, None)
         status    = infer_status(value, ref_low, ref_high, flag)
 
         return {
