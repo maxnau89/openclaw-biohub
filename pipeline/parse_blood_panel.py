@@ -49,6 +49,12 @@ MARKERS = {
     'mch':                              ('MCH',              'pg/Ery'),
     'mchc':                             ('MCHC',             'g/dl'),
     'thrombozyten':                     ('Platelets',        '/nl'),
+    # RDW is not printed in every small blood count; labs that report it use
+    # one of these labels. Needed by the PhenoAge clock (blood_age.py).
+    'erythrozytenverteilungsbreite':    ('RDW',              '%'),
+    'ery-verteilungsbreite':            ('RDW',              '%'),
+    'rdw-cv':                           ('RDW',              '%'),
+    'rdw':                              ('RDW',              '%'),
     # Klinische Chemie
     'ferritin':                         ('Ferritin',         'ng/ml'),
     'albumin':                          ('Albumin',          'mg/dl'),
