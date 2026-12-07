@@ -1,4 +1,4 @@
-# Clawscan note — biohub v0.5.0
+# Clawscan note — biohub v0.6.0
 
 Read-only adapter between an LLM agent and the user's local SQLite
 health DBs. **No network I/O, no credential handling, no dynamic
@@ -33,7 +33,8 @@ the agent to run is a `SELECT` against
    ("never write biometric data into public files"). The skill is the
    consumer of that guidance, not a secret-handler.
 5. **Medical / health language.** Personal-biometrics domain (HRV,
-   body fat %, blood markers, glucose, biological age). **Not medical
+   body fat %, blood markers, glucose, biological age, illustrative
+   hormone simulator). **Not medical
    software**; disclaimer is in SKILL.md and pinned at
    https://github.com/maxnau89/openclaw-biohub/blob/main/DISCLAIMER.md.
 6. **A localhost HTTP listener** (`adapters.apple_health.receiver`, for
@@ -63,7 +64,7 @@ The skill itself is a strictly local consumer.
 |---|---|
 | Repo | https://github.com/maxnau89/openclaw-biohub |
 | License | MIT (skill + backing software) |
-| Tests | 167 Python + 33 dashboard, all green |
-| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.5.0 |
+| Tests | 177 Python + 33 dashboard, all green |
+| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.6.0 |
 | CI | https://github.com/maxnau89/openclaw-biohub/actions |
 | Maintainer | github.com/maxnau89 |
