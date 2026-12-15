@@ -1,10 +1,10 @@
-# Clawscan note — biohub v0.7.0
+# Clawscan note — biohub v0.8.0
 
-Read-only adapter between an LLM agent and the user's local SQLite
+Mostly read-only adapter between an LLM agent and the user's local SQLite
 health DBs. **No network I/O, no credential handling, no dynamic
-execution, no writes to user data.** Every action the skill instructs
-the agent to run is a `SELECT` against
-`$OPENCLAW_BIOHUB_HOME/data/health.db`.
+execution.** Almost every action the skill instructs the agent to run
+is a `SELECT` against `$OPENCLAW_BIOHUB_HOME/data/health.db`. Since
+v0.8 there is one narrow write path: the daily check-in (see below).
 
 ## Threat model
 
@@ -13,8 +13,8 @@ the agent to run is a `SELECT` against
 | Network access | None | All data is local SQLite. |
 | Credentials | None | OAuth tokens for adapters (WHOOP/Oura/Fitbit/Garmin) + the Libre/Apple-Health/OpenStrap watch-folder paths (no OAuth) are written by the separate `biohub` CLI — out of this skill's surface. |
 | Dynamic exec | None | No `eval`, `exec`, `pickle.loads`, `Function(...)`. |
-| File writes | None by the skill itself. It suggests an optional workspace-local `memory/` directory; never writes biometric data into shipped files. |
-| Shell shown | `sqlite3 "$HEALTH_DB" "SELECT ..."` only. Read-only on the user's own DB. No user input concatenated into commands. |
+| File writes | The skill tells the agent to record the user's own check-in answers via the `biohub` CLI (`biohub checkin confirm\|set`, and `biohub experiment extend` only after the user says yes). These write to the user's local `health.db` only. It suggests an optional workspace-local `memory/` directory; never writes biometric data into shipped files. |
+| Shell shown | `sqlite3 "$HEALTH_DB" "SELECT ..."` plus the `biohub checkin` / `biohub experiment` CLI calls above. The only user-derived argument is a callback date, which the skill requires to match `^\d{4}-\d{2}-\d{2}$` before use. |
 | Domain | Health / biometrics — see below. |
 
 ## What a scanner may flag, and why it's expected
@@ -40,7 +40,14 @@ the agent to run is a `SELECT` against
    hormone simulator). **Not medical
    software**; disclaimer is in SKILL.md and pinned at
    https://github.com/maxnau89/openclaw-biohub/blob/main/DISCLAIMER.md.
-6. **A localhost HTTP listener** (`adapters.apple_health.receiver`, for
+6. **Writes via the `biohub` CLI (v0.8).** The daily check-in flow
+   runs `biohub checkin confirm --date <date> --channel button` when the
+   user taps "✓ Passt", and `biohub experiment extend <ID>` only on the
+   user's explicit yes. Both change rows in the user's own local
+   `health.db` (check-in answers, `supplement_log`, experiment
+   schedule) and nothing else. The Telegram Mini App and its
+   `initData` verification live in the dashboard, not in this skill.
+7. **A localhost HTTP listener** (`adapters.apple_health.receiver`, for
    the Health Auto Export iOS app) exists in the backing software. It is
    part of the `biohub` package, **not this skill** — the skill never
    starts it, binds no port, and opens no socket. It binds 127.0.0.1 with
@@ -67,7 +74,7 @@ The skill itself is a strictly local consumer.
 |---|---|
 | Repo | https://github.com/maxnau89/openclaw-biohub |
 | License | MIT (skill + backing software) |
-| Tests | 219 Python + 84 dashboard, all green |
-| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.7.0 |
+| Tests | 365 Python + 155 dashboard, all green |
+| Release | https://github.com/maxnau89/openclaw-biohub/releases/tag/v0.8.0 |
 | CI | https://github.com/maxnau89/openclaw-biohub/actions |
 | Maintainer | github.com/maxnau89 |
