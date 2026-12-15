@@ -26,6 +26,8 @@ import { BodyCompositionTab } from '@/components/health/BodyCompTab';
 import { SleepConsistencyHeatmap } from '@/components/health/SleepConsistencyHeatmap';
 import { recoveryColor, strainColor, HR_ZONE_COLORS, HR_ZONE_LABELS } from '@/components/health/colors';
 
+const NAV = { experiments: 'Experimente', checkin: 'Check-in' };
+
 const tabs = [
   { id: 'overview', label: 'Overview' },
   { id: 'strain', label: 'Strain' },
@@ -2389,6 +2391,8 @@ function HealthContent() {
               <span>Max HR: {data.profile.max_heart_rate}</span>
             </div>
           )}
+          <a href={apiUrl('/experiments')} className="text-xs text-white/50 hover:text-white/80">{NAV.experiments}</a>
+          <a href={apiUrl('/checkin')} className="text-xs text-white/50 hover:text-white/80">{NAV.checkin}</a>
           <a
             href="/whoop/login"
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-all text-xs ${

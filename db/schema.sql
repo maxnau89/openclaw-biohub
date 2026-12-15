@@ -285,3 +285,67 @@ CREATE TABLE download_log (
 -- and is NOT rolled into daily_metrics; the "Glucose" dashboard tab +
 -- glucose_analytics.py read libre_raw.db directly.
 -- ============================================================
+
+-- ============================================================
+-- Daily check-in + N-of-1 experiments (biohub/checkin.py, also created
+-- idempotently by checkin.ensure_schema). Lives in health.db.
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS checkin_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('supplement', 'behavior')),
+    label TEXT NOT NULL,
+    supplement_id INTEGER REFERENCES supplements(id) ON DELETE SET NULL,
+    default_dose REAL,
+    unit TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS checkins (
+    date TEXT PRIMARY KEY,
+    answered_at TEXT NOT NULL,
+    channel TEXT CHECK (channel IN ('button', 'miniapp', 'dashboard', 'cli')),
+    edited INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS checkin_answers (
+    date TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    done INTEGER NOT NULL,
+    dose REAL,
+    PRIMARY KEY (date, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS experiments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    item_id INTEGER NOT NULL,
+    outcomes TEXT NOT NULL,          -- JSON array of metric keys
+    start_date TEXT NOT NULL,
+    days INTEGER NOT NULL,
+    block_size INTEGER NOT NULL,
+    seed INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'running'
+        CHECK (status IN ('running', 'finished', 'stopped')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS experiment_schedule (
+    experiment_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    arm TEXT NOT NULL CHECK (arm IN ('on', 'off')),
+    PRIMARY KEY (experiment_id, date)
+);
+
+-- One row per `biohub experiment extend`: the appended evenings start at
+-- first_date and were randomised with their own seed (blocks of two).
+CREATE TABLE IF NOT EXISTS experiment_extensions (
+    experiment_id INTEGER NOT NULL,
+    first_date TEXT NOT NULL,
+    days INTEGER NOT NULL,
+    seed INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (experiment_id, first_date)
+);

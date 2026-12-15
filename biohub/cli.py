@@ -8,6 +8,7 @@ from datetime import date as date_cls
 from typing import Sequence
 
 from . import body_comp
+from .checkin_channels import CHANNELS as CHECKIN_CHANNELS
 from .registry import ADAPTERS, all_adapters, get_adapter
 
 
@@ -294,6 +295,94 @@ def cmd_log_phase_list(args: argparse.Namespace) -> int:
     return 0
 
 
+# ─── checkin ─────────────────────────────────────────────────────────────────
+
+
+def cmd_checkin(args: argparse.Namespace) -> int:
+    from biohub import checkin
+    try:
+        if args.checkin_cmd == "items":
+            if args.items_cmd == "list":
+                result = checkin.list_items(active_only=not args.all)
+            elif args.items_cmd == "add":
+                result = checkin.add_item(
+                    kind=args.kind, label=args.label, supplement=args.supplement,
+                    dose=args.dose, unit=args.unit,
+                )
+            else:  # disable
+                checkin.disable_item(args.id)
+                result = {"action": "disabled", "id": args.id}
+        elif args.checkin_cmd == "show":
+            p = checkin.propose(args.date)
+            if args.json:
+                result = p
+            else:
+                print(checkin.format_proposal(p))
+                return 0
+        elif args.checkin_cmd == "save":
+            try:
+                payload = json.loads(sys.stdin.read())
+                answers = payload["answers"]
+                checkin.validate_answers(answers)
+                result = checkin.save_answers(args.date, answers, channel=args.channel,
+                                              edited=True)
+            except (json.JSONDecodeError, KeyError, OverflowError, TypeError, ValueError) as e:
+                print(json.dumps({"error": str(e) or "invalid input"}), file=sys.stderr)
+                return 1
+        elif args.checkin_cmd == "confirm":
+            result = checkin.confirm(args.date, channel=args.channel, force=args.force)
+        else:  # set
+            existing = checkin.get_answers(args.date) or {"answers": []}
+            merged = {a["item_id"]: a for a in existing["answers"]}
+            dose = args.dose
+            if dose is None:
+                if args.item in merged:
+                    dose = merged[args.item]["dose"]
+                if dose is None:
+                    item = next((i for i in checkin.list_items(active_only=False)
+                                 if i["id"] == args.item), None)
+                    dose = item["default_dose"] if item else None
+            merged[args.item] = {"item_id": args.item, "done": args.done, "dose": dose}
+            result = checkin.save_answers(
+                args.date, list(merged.values()), channel="cli",
+                edited=bool(existing["answers"]),
+            )
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, default=str))
+    return 0
+
+
+# ─── experiments ─────────────────────────────────────────────────────────────
+
+
+def cmd_experiment(args: argparse.Namespace) -> int:
+    from biohub import experiments
+    try:
+        if args.exp_cmd == "start":
+            outcomes = ([o.strip() for o in args.outcomes.split(",") if o.strip()]
+                        if args.outcomes else None)
+            result = experiments.start(args.item, days=args.days, outcomes=outcomes,
+                                       start=args.start)
+        elif args.exp_cmd == "status":
+            result = experiments.status()
+        elif args.exp_cmd == "report":
+            result = experiments.report(args.id)
+            if not args.json:
+                print(experiments.format_report(result))
+                return 0
+        elif args.exp_cmd == "extend":
+            result = experiments.extend(args.id, days=args.days)
+        else:  # stop
+            result = experiments.stop(args.id)
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, default=str))
+    return 0
+
+
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
 
@@ -398,6 +487,58 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only show currently-open phases.",
     )
 
+    # checkin
+    p_ci = sub.add_parser("checkin", help="Daily check-in items and answers.")
+    ci_sub = p_ci.add_subparsers(dest="checkin_cmd", required=True)
+    p_items = ci_sub.add_parser("items", help="Manage check-in items.")
+    items_sub = p_items.add_subparsers(dest="items_cmd", required=True)
+    p_il = items_sub.add_parser("list", help="List check-in items.")
+    p_il.add_argument("--all", action="store_true", help="include disabled items")
+    p_ia = items_sub.add_parser("add", help="Add a check-in item.")
+    p_ia.add_argument("kind", choices=["supplement", "behavior"])
+    p_ia.add_argument("--label")
+    p_ia.add_argument("--supplement", help="supplement name (resolved or created)")
+    p_ia.add_argument("--dose", type=float)
+    p_ia.add_argument("--unit")
+    p_id = items_sub.add_parser("disable", help="Disable a check-in item.")
+    p_id.add_argument("id", type=int)
+    p_show = ci_sub.add_parser("show", help="Pre-filled proposal (default: yesterday).")
+    p_show.add_argument("--date", metavar="YYYY-MM-DD")
+    p_show.add_argument("--json", action="store_true")
+    p_conf = ci_sub.add_parser("confirm", help="Store the proposal as answers.")
+    p_conf.add_argument("--date", metavar="YYYY-MM-DD")
+    p_conf.add_argument("--channel", default="button", choices=list(CHECKIN_CHANNELS))
+    p_conf.add_argument("--force", action="store_true", help="overwrite an edited check-in")
+    p_save = ci_sub.add_parser("save", help="Store answers read as JSON from stdin.")
+    p_save.add_argument("--date", required=True, metavar="YYYY-MM-DD")
+    p_save.add_argument("--channel", default="miniapp", choices=list(CHECKIN_CHANNELS))
+    p_save.add_argument("--json-stdin", action="store_true", required=True,
+                        help='read {"answers":[{item_id,done,dose}]} from stdin')
+    p_set = ci_sub.add_parser("set", help="Set one answer for a date.")
+    p_set.add_argument("--date", required=True, metavar="YYYY-MM-DD")
+    p_set.add_argument("--item", required=True, type=int)
+    p_set.add_argument("--done", required=True, type=int, choices=[0, 1])
+    p_set.add_argument("--dose", type=float)
+
+    # experiment
+    p_ex = sub.add_parser("experiment", help="Randomised N-of-1 experiments.")
+    ex_sub = p_ex.add_subparsers(dest="exp_cmd", required=True)
+    p_xs = ex_sub.add_parser("start", help="Start an experiment on a check-in item.")
+    p_xs.add_argument("--item", required=True, type=int)
+    p_xs.add_argument("--days", type=int, default=28, help="even, >= 8 (default 28)")
+    p_xs.add_argument("--outcomes", help="comma-separated daily_metrics columns")
+    p_xs.add_argument("--start", metavar="YYYY-MM-DD", help="first evening (default tomorrow)")
+    ex_sub.add_parser("status", help="Running and finished experiments.")
+    p_xp = ex_sub.add_parser("stop", help="Stop a running experiment.")
+    p_xp.add_argument("id", type=int)
+    p_xe = ex_sub.add_parser(
+        "extend", help="Append more randomised evenings (also re-opens a finished one).")
+    p_xe.add_argument("id", type=int)
+    p_xe.add_argument("--days", type=int, default=28, help="even, >= 2 (default 28)")
+    p_xr = ex_sub.add_parser("report", help="Effect per outcome with uncertainty.")
+    p_xr.add_argument("id", type=int, nargs="?", help="experiment id (default: latest)")
+    p_xr.add_argument("--json", action="store_true", help="machine-readable output")
+
     return parser
 
 
@@ -420,6 +561,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_log_phase_end(args)
         if args.phase_cmd == "list":
             return cmd_log_phase_list(args)
+    if args.cmd == "checkin":
+        return cmd_checkin(args)
+    if args.cmd == "experiment":
+        return cmd_experiment(args)
     parser.error(f"unknown command: {args.cmd}")
     return 2
 

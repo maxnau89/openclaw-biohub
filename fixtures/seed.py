@@ -24,6 +24,9 @@ Run:
     OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py --scenario device-switch
         (WHOOP 120 days ending 55 days ago + Garmin 60 days ending today,
          no recovery score; exclusive with --source)
+    OPENCLAW_BIOHUB_HOME=/tmp/oh python3 fixtures/seed.py --scenario checkin
+        (WHOOP history + check-in items, 6 weeks of answers and a finished
+         28-evening magnesium experiment; exclusive with --source)
 
 Idempotent: drops and recreates the DBs on each run.
 """
@@ -621,6 +624,92 @@ def generate_garmin_device_switch(hconn: sqlite3.Connection,
     return DEVICE_SWITCH_GARMIN_DAYS
 
 
+# ── checkin scenario ─────────────────────────────────────────────────────────
+
+CHECKIN_ANSWER_DAYS = 42       # answers for today-43 .. today-2; yesterday stays open
+CHECKIN_EXPERIMENT_DAYS = 28
+CHECKIN_EXPERIMENT_LAST_EVENING = 4   # last experiment evening = today - 4
+CHECKIN_EXPERIMENT_SEED = 7
+# Primary outcome (first) is deep_sleep_hours, then hrv_ms.
+CHECKIN_OUTCOMES = ["deep_sleep_hours", "hrv_ms", "resting_hr",
+                    "sleep_efficiency", "sleep_hours", "recovery_score"]
+CHECKIN_EFFECT_DEEP_H = 0.30   # extra deep sleep after an ON evening
+CHECKIN_EFFECT_HRV_MS = 5.0    # extra HRV after an ON evening
+
+
+def generate_checkin_scenario(hconn: sqlite3.Connection) -> dict:
+    """Check-in items, 6 weeks of answers and a finished magnesium experiment.
+
+    The effect (deep sleep +0.30 h, HRV +5 ms after ON evenings) is written
+    into the WHOOP daily_metrics rows at ``outcome_date(evening)`` (= evening
+    + 1). Deterministic: own RNG, fixed experiment seed."""
+    repo_root = str(Path(__file__).resolve().parent.parent)
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from biohub import checkin, experiments
+
+    db = Path(hconn.execute("PRAGMA database_list").fetchone()[2])
+    hconn.commit()
+    rng = random.Random(SEED + 77)
+    today = datetime.now(timezone.utc).date()
+
+    mag = checkin.add_item("supplement", label="Magnesium",
+                           supplement="Magnesium Glycinate", dose=400, unit="mg",
+                           db_path=db)
+    kre = checkin.add_item("supplement", label="Kreatin",
+                           supplement="Creatine Monohydrate", dose=5, unit="g",
+                           db_path=db)
+    cof = checkin.add_item("behavior", label="Kein Koffein nach 14 Uhr", db_path=db)
+
+    last_eve = today - timedelta(days=CHECKIN_EXPERIMENT_LAST_EVENING)
+    start = last_eve - timedelta(days=CHECKIN_EXPERIMENT_DAYS - 1)
+    exp = experiments.start(
+        mag["id"], days=CHECKIN_EXPERIMENT_DAYS, outcomes=CHECKIN_OUTCOMES,
+        start=start.isoformat(), seed=CHECKIN_EXPERIMENT_SEED, db_path=db, today=today,
+        allow_past=True)
+
+    sconn = sqlite3.connect(db)
+    arms = dict(sconn.execute(
+        "SELECT date, arm FROM experiment_schedule WHERE experiment_id=?", (exp["id"],)))
+    sconn.close()
+
+    # Real effect in the outcome rows (night after an ON evening).
+    for eve, arm in arms.items():
+        if arm != "on":
+            continue
+        od = experiments.outcome_date(eve, "whoop")
+        hconn.execute(
+            "UPDATE daily_metrics SET deep_sleep_hours = round(deep_sleep_hours + ?, 2), "
+            "light_sleep_hours = round(light_sleep_hours - ?, 2), "
+            "hrv_ms = round(hrv_ms + ?, 2) WHERE source='whoop' AND date=?",
+            (CHECKIN_EFFECT_DEEP_H, CHECKIN_EFFECT_DEEP_H, CHECKIN_EFFECT_HRV_MS, od))
+    hconn.commit()
+
+    # 6 weeks of answers with weekday patterns; yesterday stays open.
+    n_days = 0
+    for k in range(CHECKIN_ANSWER_DAYS + 1, 1, -1):
+        d = today - timedelta(days=k)
+        ds = d.isoformat()
+        weekend = d.weekday() >= 5
+        if ds in arms:  # during the experiment: follow the arm, ~95 % adherence
+            on = arms[ds] == "on"
+            mag_done = int(on if rng.random() < 0.95 else not on)
+        else:
+            mag_done = int(rng.random() < 0.85)
+        kre_done = int(rng.random() < (0.55 if weekend else 0.92))
+        cof_done = int(rng.random() < (0.15 if weekend else 0.9))
+        answers = [
+            {"item_id": mag["id"], "done": mag_done, "dose": 400 if mag_done else None},
+            {"item_id": kre["id"], "done": kre_done, "dose": 5 if kre_done else None},
+            {"item_id": cof["id"], "done": cof_done, "dose": None},
+        ]
+        edited = rng.random() < 0.15
+        checkin.save_answers(ds, answers, channel="miniapp" if edited else "button",
+                             edited=edited, db_path=db)
+        n_days += 1
+    return {"items": 3, "answer_days": n_days, "experiment_id": exp["id"]}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="openclaw-biohub fixture seeder")
     group = parser.add_mutually_exclusive_group()
@@ -630,11 +719,12 @@ def main() -> int:
         help="Which adapter(s) to seed (default: whoop)",
     )
     group.add_argument(
-        "--scenario", choices=["device-switch"],
+        "--scenario", choices=["device-switch", "checkin"],
         help="Named demo scenario (exclusive with --source)",
     )
     args = parser.parse_args()
     device_switch = args.scenario == "device-switch"
+    checkin_scenario = args.scenario == "checkin"
 
     sources = {"whoop", "oura", "libre", "openstrap"} if args.source == "all" else {args.source}
 
@@ -721,12 +811,17 @@ def main() -> int:
         n_caliper, n_phases = generate_body_composition_and_phases(hconn)
 
         hconn.commit()
+        checkin_info = generate_checkin_scenario(hconn) if checkin_scenario else None
     finally:
         hconn.close()
 
     if device_switch:
         print(f"Wrote {DEVICE_SWITCH_WHOOP_DAYS} WHOOP + {DEVICE_SWITCH_GARMIN_DAYS} "
               f"Garmin days of synthetic data (device-switch):")
+    elif checkin_scenario:
+        print(f"Wrote {DAYS} WHOOP days + {checkin_info['items']} check-in items, "
+              f"{checkin_info['answer_days']} answered days and a finished magnesium "
+              f"experiment (checkin):")
     else:
         print(f"Wrote {DAYS} days of synthetic data ({', '.join(sorted(sources))}):")
     print(f"  {health_db_path}")

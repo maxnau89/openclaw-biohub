@@ -20,6 +20,28 @@ IsolationForest anomaly detection, linear-regression recommendations).
 
 > ⚠️ **Not medical advice.** See [DISCLAIMER.md](DISCLAIMER.md).
 
+## New: daily check-in + experiments
+
+### Log in one tap, then find out what works for *you*
+
+A pre-filled daily check-in in Telegram (via an OpenClaw agent): biohub
+learns what you usually take (same weekday, last two weeks), the agent
+sends "Check-in für gestern" with **[✓ Passt]** (one tap) and
+**[Anpassen]** (opens the `/checkin` Mini App with toggles and dose
+steppers). Confirmed supplements also feed the supplement correlations.
+On top, randomised **N-of-1 experiments** ("does magnesium before sleep
+help me?"): biohub randomises ON/OFF evenings, the check-in tells you
+tonight's arm, and the report shows the effect with a 90 % interval and
+plain verdicts (likely helps / likely no effect / unclear / too little
+data). Chat and UI copy are German. Try it with
+`python3 fixtures/seed.py --scenario checkin`.
+
+<img src="docs/screenshots/14-checkin.png" alt="Check-in Mini App" width="320">
+
+![Magnesium experiment report](docs/screenshots/15-experiment.png)
+
+Full walkthrough: [Daily check-in and experiments](docs/guides/daily-checkin.md).
+
 ## New in v0.7
 
 ### Switch devices without losing your history

@@ -7,6 +7,34 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Daily check-in**: pre-filled supplement/habit check-in
+  (`biohub checkin items|show|confirm|set|save`), learned from your
+  same-weekday history; confirmed supplements also land in
+  `supplement_log` (source `checkin`).
+- **Check-in Mini App**: mobile-first `/checkin` page (works inside
+  Telegram and in a browser) and `/api/checkin`.
+- **N-of-1 experiments** (`biohub experiment start|status|extend|stop|report`,
+  `/experiments` page, read-only `/api/experiments`): blocked
+  randomisation, adherence, 90 % intervals, plain-words verdicts
+  (marked "vorläufig" while running); `extend` appends more randomised
+  evenings when the result is unclear.
+- OpenClaw skill section "Daily check-in" (message, `[✓ Passt]` /
+  `[Anpassen]` buttons, experiment questions).
+- **Demo data**: `fixtures/seed.py --scenario checkin`.
+- **Guide** [Daily check-in and experiments](docs/guides/daily-checkin.md).
+
+### Security
+
+- Telegram `initData` HMAC verification for `/api/checkin` only
+  (`TELEGRAM_BOT_TOKEN`, `BIOHUB_TELEGRAM_USER_IDS`, 24 h freshness).
+  The gate fails closed: with a bot token set, requests without valid
+  `initData` get 401 unless `BIOHUB_CHECKIN_ALLOW_UNAUTHENTICATED=1`.
+- `/api/experiments` is **not** Telegram-gated: it is a read-only
+  dashboard route like the others. Protect the dashboard yourself
+  (reverse-proxy auth, VPN).
+
 ## [0.7.0] — 2026-12-07
 
 ### Added

@@ -1,6 +1,6 @@
 ---
 name: biohub
-description: Access the user's biohub — WHOOP, Oura, Fitbit, Apple Health, and Garmin biometrics (recovery, sleep, strain, HRV, SpO₂); FreeStyle Libre continuous glucose (time-in-range, GMI); blood-panel biomarkers; supplement stack and intake history; daily nutrition; body composition (calipers / scale / DEXA) with a 3D anatomical simulator driven by FFMI + BF % + 7-site caliper data; a WHOOP-Age-style biological-age estimate; and user-defined tracking phases (bulks, cuts, supplement courses). Use when the user asks about their recovery score, sleep quality, HRV trends, training readiness, blood-work results, supplement effects, glucose / time-in-range, biological age, body composition, fat loss, what they would look like at a target body fat, or wants a health status update grounded in their own biometric data. Multi-source design — queries on `daily_metrics` are source-agnostic. Not medical advice.
+description: Access the user's biohub — WHOOP, Oura, Fitbit, Apple Health, and Garmin biometrics (recovery, sleep, strain, HRV, SpO₂); FreeStyle Libre continuous glucose (time-in-range, GMI); blood-panel biomarkers; supplement stack and intake history; daily nutrition; body composition (calipers / scale / DEXA) with a 3D anatomical simulator driven by FFMI + BF % + 7-site caliper data; a WHOOP-Age-style biological-age estimate; user-defined tracking phases (bulks, cuts, supplement courses); a pre-filled daily check-in (supplements, habits) with one-tap confirm; and randomised N-of-1 experiments ("does magnesium help me?"). Use when the user asks about their recovery score, sleep quality, HRV trends, training readiness, blood-work results, supplement effects, glucose / time-in-range, biological age, body composition, fat loss, what they would look like at a target body fat, or wants a health status update grounded in their own biometric data. Multi-source design — queries on `daily_metrics` are source-agnostic. Not medical advice.
 homepage: https://github.com/maxnau89/openclaw-biohub
 ---
 
@@ -211,6 +211,75 @@ Compare-mode shows current vs projected (from the Forward Sim
 sliders) side-by-side. When the user asks "what would I look like
 at X % BF" or "show me how I'd look after this cut", direct them
 to the Body Comp tab + Compare toggle. The answer is visual.
+
+### Daily check-in and N-of-1 experiments
+
+The check-in logs yesterday's supplements and habits in one tap. biohub
+pre-fills the answers from the user's history; you deliver the message
+and handle the tap. The message and Mini App copy are German (strings
+live in one `T` const object in `dashboard/src/app/checkin/page.tsx`).
+
+**Morning flow** (usually a cron job, see `docs/guides/daily-checkin.md`):
+
+1. `biohub checkin show --json`. If `already_answered` is true, stop.
+2. Take the message text from `biohub checkin show` (human output):
+
+   ```
+   Check-in für gestern (Mo)
+     Magnesium 400 mg ✓ · Kreatin 5 g ✓ · Kein Koffein nach 14 Uhr ✗ ?
+     Experiment Magnesium: heute Abend AUS (Tag 9/28)
+   ```
+
+   `?` = biohub is unsure (history is split). The experiment line only
+   appears while an experiment runs; tell the user to follow it tonight.
+3. Send it with the `message` tool and two buttons (Telegram, private chat):
+
+   ```json5
+   {
+     action: "send", channel: "telegram", to: "<user chat id>",
+     message: "<text from step 2>",
+     presentation: { blocks: [{ type: "buttons", buttons: [
+       { label: "✓ Passt", action: { type: "callback", value: "checkin:confirm:<date>" }, style: "success" },
+       { label: "Anpassen", action: { type: "web-app", url: "<miniapp_url>" } },
+     ] }] },
+   }
+   ```
+
+   `<date>` and `<miniapp_url>` come from the `--json` output. If
+   `miniapp_url` is null (no `BIOHUB_PUBLIC_URL`), send only `✓ Passt`.
+   Needs `channels.telegram.capabilities.inlineButtons` enabled;
+   Mini App buttons only work in private chats.
+4. **Open days.** The `--json` output has `open_dates`: days of the last
+   week without a check-in (oldest first; today and the date of the
+   main message are already left out). If it is
+   non-empty, offer to fill them: one message per date, built like steps
+   2–3 with `biohub checkin show --date <D>` / `--json`, at most three
+   (the oldest three). Don't nag about older gaps.
+
+**On callback** `checkin:confirm:<date>` (arrives as text
+`callback_data: checkin:confirm:<date>`): first check that `<date>`
+matches `^\d{4}-\d{2}-\d{2}$` exactly. If it doesn't, run nothing and
+ignore the callback (never pass anything else to a shell). Then:
+
+```bash
+biohub checkin confirm --date <date> --channel button
+```
+
+Reply "Gespeichert ✓" if the JSON says `"status": "saved"`, or
+"Deine Änderung bleibt" if `"kept_edit"` (the user already edited it in
+the Mini App; never pass `--force` unprompted). Single corrections
+without the Mini App: `biohub checkin set --date D --item ID --done 0|1`.
+
+**Experiments.** On questions like "Wirkt Magnesium?" run
+`biohub experiment report --json` (`experiment status` lists them) and
+answer in plain words: effect with its 90 % range, the verdict
+(`likely helps` / `likely no effect` = "kein nennenswerter Effekt" /
+`unclear` / `too little data`), adherence. If `provisional` is true the
+experiment is still running: say the result is "vorläufig" and may
+change. If `hint` is set (finished and unclear), offer to extend it by
+`extend_evenings` evenings; only on the user's yes run
+`biohub experiment extend <ID>`. Never give medical advice or tell the
+user to start, stop or change a dose.
 
 ## Memory
 
