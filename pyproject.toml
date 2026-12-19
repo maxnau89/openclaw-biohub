@@ -54,3 +54,6 @@ Issues = "https://github.com/maxnau89/openclaw-biohub/issues"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["biohub*", "pipeline*"]
+
+[tool.setuptools.package-data]
+biohub = ["catalog/movekit/*.json", "catalog/movekit/*.md"]

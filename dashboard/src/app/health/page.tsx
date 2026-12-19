@@ -23,6 +23,7 @@ import { MonthlyDelta } from '@/components/health/MonthlyDelta';
 import { WorkoutHeatmap } from '@/components/health/WorkoutHeatmap';
 import { SleepNeedBar } from '@/components/health/SleepNeedBar';
 import { BodyCompositionTab } from '@/components/health/BodyCompTab';
+import { TrainingTab } from '@/components/health/TrainingTab';
 import { SleepConsistencyHeatmap } from '@/components/health/SleepConsistencyHeatmap';
 import { recoveryColor, strainColor, HR_ZONE_COLORS, HR_ZONE_LABELS } from '@/components/health/colors';
 
@@ -34,6 +35,7 @@ const tabs = [
   { id: 'trends', label: 'Trends' },
   { id: 'sleep', label: 'Sleep' },
   { id: 'workouts', label: 'Workouts' },
+  { id: 'training', label: 'Training' },
   { id: 'body-comp', label: 'Body Comp' },
   { id: 'bio-age', label: 'Bio Age' },
   { id: 'hormone-sim', label: 'Hormone Sim' },
@@ -2436,6 +2438,10 @@ function HealthContent() {
       {/* ───────── WORKOUTS ───────── */}
       {activeTab === 'workouts' && (
         <WorkoutsTab data={data} />
+      )}
+
+      {activeTab === 'training' && (
+        <TrainingTab />
       )}
 
       {/* ───────── BODY COMPOSITION ───────── */}

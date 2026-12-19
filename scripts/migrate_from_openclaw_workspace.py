@@ -269,6 +269,26 @@ def migrate_phases(src: Path) -> dict:
     return {"tracking_phases_added": n, "tracking_phases_total": total}
 
 
+def migrate_training(src: Path) -> dict:
+    """Mirror logged training (`training_exercises`, type='actual') from the
+    legacy healthkit.db into health.db `training_log`, which feeds the weekly
+    sets-per-muscle view. No-op if the source lacks the table."""
+    sys.path.insert(0, str(REPO_ROOT))
+    from biohub import training
+    conn = _init(HEALTH_DB, SCHEMA.read_text().split("-- DB 2:")[0])
+    conn.execute("ATTACH DATABASE ? AS hk", (str(src),))
+    try:
+        if not conn.execute(
+            "SELECT 1 FROM hk.sqlite_master WHERE type='table' AND name='training_exercises'"
+        ).fetchone():
+            return {"training_log": 0}
+        return training.sync_legacy(conn, conn, src_schema="hk")
+    finally:
+        conn.commit()
+        conn.execute("DETACH DATABASE hk")
+        conn.close()
+
+
 def rollup() -> dict:
     """Project raw DBs into health.db using each adapter's own rollup."""
     _init(HEALTH_DB, SCHEMA.read_text().split("-- DB 2:")[0]).close()
@@ -317,6 +337,8 @@ def main() -> int:
             print("  " + str(migrate_body_composition(hk_src)))
             print(f"→ health.db tracking_phases : {HEALTH_DB}")
             print("  " + str(migrate_phases(hk_src)))
+            print(f"→ health.db training_log : {HEALTH_DB}")
+            print("  " + str(migrate_training(hk_src)))
         if args.mission_control and args.mission_control.exists():
             print(f"→ health.db blood + supplements : {HEALTH_DB}")
             print("  " + str(migrate_mission_control(src(args.mission_control))))

@@ -383,6 +383,37 @@ def cmd_experiment(args: argparse.Namespace) -> int:
     return 0
 
 
+# ─── training ────────────────────────────────────────────────────────────────
+
+
+def cmd_training(args: argparse.Namespace) -> int:
+    from biohub import training
+    try:
+        if args.training_cmd == "volume":
+            result = training.volume(weeks=args.weeks, end=args.end)
+            if not args.json:
+                print(training.format_volume(result))
+                return 0
+        elif args.training_cmd == "exercises":
+            result = training.list_mappings()
+        elif args.training_cmd == "unmapped":
+            result = training.unmapped(weeks=args.weeks)
+        elif args.training_cmd == "search":
+            result = training.search(args.query)
+        elif args.training_cmd == "map":
+            if args.ignore == bool(args.slug):
+                print("error: give a slug or --ignore (not both)", file=sys.stderr)
+                return 2
+            result = training.set_mapping(args.exercise, None if args.ignore else args.slug)
+        else:  # unmap
+            result = training.clear_mapping(args.exercise)
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
 # ─── Entry point ─────────────────────────────────────────────────────────────
 
 
@@ -539,6 +570,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_xr.add_argument("id", type=int, nargs="?", help="experiment id (default: latest)")
     p_xr.add_argument("--json", action="store_true", help="machine-readable output")
 
+    # training
+    p_tr = sub.add_parser("training", help="Training log: weekly sets per muscle.")
+    tr_sub = p_tr.add_subparsers(dest="training_cmd", required=True)
+    p_tv = tr_sub.add_parser("volume", help="Weekly sets per muscle (MoveKit mapping).")
+    p_tv.add_argument("--weeks", type=int, default=8, help="ISO weeks back (default 8)")
+    p_tv.add_argument("--end", metavar="YYYY-MM-DD", help="last day (default today)")
+    p_tv.add_argument("--json", action="store_true", help="machine-readable output")
+    tr_sub.add_parser("exercises", help="Every logged exercise with its catalog match.")
+    p_tu = tr_sub.add_parser("unmapped", help="Logged exercises without a catalog match.")
+    p_tu.add_argument("--weeks", type=int, help="only exercises logged in the last N weeks")
+    p_ts = tr_sub.add_parser("search", help="Search the MoveKit catalog.")
+    p_ts.add_argument("query")
+    p_tm = tr_sub.add_parser("map", help="Map a logged exercise name to a catalog slug.")
+    p_tm.add_argument("exercise", help="name exactly as logged")
+    p_tm.add_argument("slug", nargs="?", help="MoveKit slug")
+    p_tm.add_argument("--ignore", action="store_true", help="known, but do not count")
+    p_tx = tr_sub.add_parser("unmap", help="Remove a manual mapping (auto-match applies again).")
+    p_tx.add_argument("exercise")
+
     return parser
 
 
@@ -565,6 +615,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_checkin(args)
     if args.cmd == "experiment":
         return cmd_experiment(args)
+    if args.cmd == "training":
+        return cmd_training(args)
     parser.error(f"unknown command: {args.cmd}")
     return 2
 

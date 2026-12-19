@@ -7,6 +7,25 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- **Training volume**: weekly sets per muscle from your training log.
+  New `training_log` + `exercise_map` tables in health.db and
+  `biohub training volume|exercises|unmapped|search|map|unmap`. A set
+  counts 1 for each primary and ½ for each secondary muscle; exercises
+  without a catalog match are listed as "not counted" instead of
+  silently dropped, and rows without an exact date stay out of weekly
+  totals.
+- **Exercise catalog**: trimmed, pinned copy of the MoveKit open
+  exercise database (697 exercises, 16 muscles, German names;
+  CC BY 4.0) in `biohub/catalog/movekit/catalog.json`, regenerated with
+  `scripts/update_movekit_catalog.py --tag <release>`. No media.
+- **Dashboard "Training" tab** (`/api/training-volume`): front/back
+  muscle heatmap per week (SVG geometry vendored from MoveKit
+  muscle-map, MIT; no npm dependency), 8-week table, mapping list.
+- `scripts/migrate_from_openclaw_workspace.py` mirrors the legacy
+  `training_exercises` actuals into `training_log` (upsert + delete).
+
 ## [0.8.0] — 2026-12-15
 
 ### Added

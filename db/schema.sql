@@ -349,3 +349,35 @@ CREATE TABLE IF NOT EXISTS experiment_extensions (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (experiment_id, first_date)
 );
+
+-- ============================================================
+-- Training log + weekly sets per muscle (biohub/training.py, also created
+-- idempotently by training.ensure_schema). Lives in health.db.
+-- One row per logged exercise per day; `sets` is parsed from the reps
+-- notation ("10/10,10" = 3), `sets_basis` says how. Rows with
+-- date_approx=1 (bulk backfills without a real date) stay out of weekly
+-- volume. exercise_map holds manual name -> MoveKit slug mappings
+-- (slug NULL = known, deliberately not counted); everything else is
+-- auto-matched against biohub/catalog/movekit/catalog.json.
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS training_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    exercise TEXT NOT NULL,
+    sets INTEGER NOT NULL,
+    sets_basis TEXT NOT NULL,
+    reps_detail TEXT,
+    top_weight_kg REAL,
+    date_approx INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    source_id TEXT,
+    UNIQUE (source, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_training_log_date ON training_log(date);
+
+CREATE TABLE IF NOT EXISTS exercise_map (
+    exercise TEXT PRIMARY KEY,
+    slug TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

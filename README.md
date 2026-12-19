@@ -20,6 +20,18 @@ IsolationForest anomaly detection, linear-regression recommendations).
 
 > ⚠️ **Not medical advice.** See [DISCLAIMER.md](DISCLAIMER.md).
 
+## New: training volume per muscle
+
+`biohub training volume` turns your training log into weekly sets per
+muscle (primary muscle 1 set, secondary ½), and the dashboard's
+**Training** tab shows it as a front/back muscle heatmap plus an 8-week
+table. Exercise names are matched against a pinned copy of the
+[MoveKit](https://movekit.com) open exercise database (697 exercises,
+16 muscles, CC BY 4.0); anything it cannot match is listed as "not
+counted", never silently dropped. Fix a name once with
+`biohub training map "Lat Pullaround" single-arm-lat-pulldown`
+(`biohub training search` finds slugs).
+
 ## New: daily check-in + experiments
 
 ### Log in one tap, then find out what works for *you*
