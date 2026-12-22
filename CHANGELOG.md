@@ -7,6 +7,8 @@ v0.x means the schema and CLI may break between minor versions.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-22
+
 ### Added
 
 - **Training volume**: weekly sets per muscle from your training log.
@@ -25,6 +27,11 @@ v0.x means the schema and CLI may break between minor versions.
   muscle-map, MIT; no npm dependency), 8-week table, mapping list.
 - `scripts/migrate_from_openclaw_workspace.py` mirrors the legacy
   `training_exercises` actuals into `training_log` (upsert + delete).
+
+### Fixed
+
+- `dashboard/package-lock.json` is back in sync with `package.json`, so
+  `npm ci` works again.
 
 ## [0.8.0] — 2026-12-15
 
@@ -442,7 +449,8 @@ wellness-coach persona pack, systemd unit + templated secrets file,
 synthetic fixtures (`fixtures/seed.py`), 15 pytest tests, GitHub
 Actions CI.
 
-[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/maxnau89/openclaw-biohub/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/maxnau89/openclaw-biohub/compare/v0.5.0...v0.6.0
